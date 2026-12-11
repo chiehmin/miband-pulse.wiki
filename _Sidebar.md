@@ -3,6 +3,8 @@
 - [Home](Home)
 - [Metrics & Algorithms (EN)](Metrics-and-Algorithms)
 - [健康指標與演算法詳解 (繁體中文)](Metrics-and-Algorithms-zh-TW)
+- [Architecture & Self-Hosting (EN)](Architecture-and-Self-Hosting)
+- [系統架構與自架部署指南 (繁體中文)](Architecture-and-Self-Hosting-zh-TW)
 
 ---
 
