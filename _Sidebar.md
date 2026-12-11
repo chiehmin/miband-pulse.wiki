@@ -21,7 +21,7 @@
 - [1. 恢復度 Recovery](Metrics-and-Algorithms-zh-TW#1-恢復度-recovery-score0100)
 - [2. 心血管運動負荷 Strain](Metrics-and-Algorithms-zh-TW#2-心血管運動負荷-strain0100--021)
 - [3. 睡眠分數與睡眠需求](Metrics-and-Algorithms-zh-TW#3-睡眠分數與動態睡眠需求)
-- [4. 訓練負荷與每日目標](Metrics-and-Algorithms-zh-TW#4-訓練負荷平衡-acwr與每日建議負荷區間)
+- [4. 訓練負荷與每日目標](Metrics-and-Algorithms-zh-TW#4-訓練負荷平衡acwr與每日建議負荷區間)
 - [5. VO₂ max 與體能年齡](Metrics-and-Algorithms-zh-TW#5-心肺適能推估-vo-max-與體能年齡)
 - [6. 每日熱量消耗](Metrics-and-Algorithms-zh-TW#6-每日熱量消耗活動消耗與基礎代謝-bmr)
 - [7. 步數、血氧與運動明細](Metrics-and-Algorithms-zh-TW#7-步數血氧與運動明細摘要)
