@@ -36,6 +36,12 @@ flowchart LR
 | **獨立手機 App（推薦）** | 沒有 NAS／主機的 Android 與 iOS 個人使用者 | 手機本機 **SQLite** + **Android Keystore (AES-256-GCM) / iOS 僅限本機 Keychain**（排除雲端備份） | APK 直裝與 AltStore 軟體源、下拉更新同步、左右滑切日期、自動檢查新版 |
 | **自架伺服器（選配）** | NAS／樹莓派／家用主機、**免續簽 iPhone PWA** 與 **家庭共用** | 自架主機 **SQLite**（`AES-256-GCM` 憑證加密） | 24 小時背景自動同步、家庭多帳號隔離、選配密碼鎖、iOS 捷徑寫入 Apple Health HRV |
 
+### 效能與儲存架構設計
+
+- **SQLite Schema v3 與零暫存排序查詢**：伺服器端與手機端 SQLite 皆採用 `(date, ts / start_ts)` 複合索引與 `(date, steps / calories)` 覆蓋索引，徹底消除區間查詢的 `TEMP B-TREE` 排序；60 天趨勢中的 SpO₂ 彙整改為單次區間查詢＋記憶體二分搜尋。手機冷啟動在版本號一致時跳過重複 DDL，並透過相容 Android SQLCipher 的查詢介面安全設定 `WAL` 與 `busy_timeout = 5000`。
+- **HTTP 壓縮快取與前端按需載入**：Hono 伺服器啟用 gzip/brotli 壓縮、雜湊靜態檔長效快取、每使用者 LRU 計算快取與 weak `ETag`／`304` 回應；React 前端將 `TrendsView`、`SettingsView`、`UnlockScreen` 以 `React.lazy()` 拆包，搭配每使用者 SWR 快取、`AbortController` 與背景自動暫停的輕量 `GET /api/mi/status` 輪詢。
+- **原生 HTTPS 直連（`MiHttpPlugin`）**：手機端僅直連白名單內的小米官方網域，iOS 採用 `URLSessionDataDelegate` 串流 16 MiB 上限與總逾時計時器，Android 啟用 OkHttp 連線池，並以語系無關前綴確保網路逾時重試正確生效。
+
 ---
 
 ## 使用 Docker / Docker Compose 自架

@@ -36,6 +36,12 @@ flowchart LR
 | **Standalone Mobile App** | Individual Android / iOS users with **no server or NAS** | On-device **SQLite** + **Android Keystore (AES-256-GCM) / iOS Keychain** (excluded from cloud backups) | Direct APK & AltStore IPA install, pull-to-refresh, swipe-between-days, automatic update alerts |
 | **Self-Hosted Server** | NAS / Raspberry Pi / Home Lab, **iPhone Safari PWA** (never expires) & **Family Multi-User** | Host **SQLite** with `AES-256-GCM` credential encryption | 24/7 background sync scheduler, isolated family accounts, optional password lock, iOS Shortcuts → Apple Health HRV export |
 
+### Performance & Storage Architecture
+
+- **SQLite Schema v3 & Zero-Sort Query Plans:** Both server and mobile SQLite databases use composite `(date, ts / start_ts)` indexes and covering `(date, steps / calories)` indexes to eliminate temporary B-tree sorts on range queries, plus single-query SpO₂ range fetches with binary search across 60-day trends. On mobile cold boot, DDL statements are skipped once `schema_version` is current, and `PRAGMA journal_mode = WAL` / `PRAGMA busy_timeout = 5000` run safely via row-returning queries.
+- **Server HTTP Caching & Frontend Code-Splitting:** The Hono server enables gzip/brotli compression, immutable `Cache-Control` for hashed assets, per-user LRU dashboard/trends caching, and weak `ETag` / `304` responses. The React PWA code-splits `TrendsView`, `SettingsView`, and `UnlockScreen` via `React.lazy()`, uses per-user SWR caching + `AbortController`, and polls lightweight `GET /api/mi/status` (pausing automatically in background tabs).
+- **Direct Native Networking (`MiHttpPlugin`):** Mobile apps connect directly to allowlisted Xiaomi HTTPS endpoints with 16 MiB streaming response guards and deadline timers on iOS (`URLSessionDataDelegate`), OkHttp connection pooling on Android, and locale-independent retry classification.
+
 ---
 
 ## Self-Hosted with Docker / Docker Compose

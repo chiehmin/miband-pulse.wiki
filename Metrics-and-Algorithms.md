@@ -24,15 +24,16 @@ Resolved per local calendar day in strict priority order (`resolveRestingHr`):
 3. **10th-percentile daily HR fallback:** Only if the day has ≥ 6 hours of elapsed HR coverage and ≥ 12 distinct minute buckets (averaging multiple readings per minute first so 1-second workout bursts never skew the percentile). Otherwise `null`.
 
 ### Overnight HRV
-Extracted from the longest sleep session on that local wake date that includes an overnight `avgHrvMs` value (valid physiological bounds `5–300 ms`).
+Extracted as the duration-weighted average `avgHrvMs` (valid physiological bounds `5–300 ms`) strictly across the **primary overnight sleep episode** (`≥ 180 min`) on that local wake date, so daytime naps never supply or skew overnight HRV.
 
 ### Rolling 60-Day Personal Baselines
-For any target date `d`, HRV and RHR baselines are computed strictly over the preceding 60 calendar days **`[d - 60d, d - 1d]`** (excluding `d` itself so today's reading never contaminates its own baseline). Both `buildDailyOverview` and `buildTrends` backfill missing RHR spans with the exact same 3-tier `resolveRestingHr` rule so scores never shift when switching between Today, 7D, 30D, and 60D views.
+For any target date `d`, HRV and RHR baselines are computed strictly over the preceding 60 calendar days **`[d - 60d, d - 1d]`** (excluding `d` itself so today's reading never contaminates its own baseline). Both `buildDailyOverview` and `buildTrends` execute the exact same per-date rolling logic (RHR 3-tier backfill, rolling VO₂ max calibration, and sleep windows) so scores never shift when switching between Today, 7D, 30D, and 60D views.
 
-### Sleep Deduplication & Split-Night Unification
-- **Row deduplication (`dedupeStoredSleepRows`):** Overlapping rows from parallel Xiaomi streams (`sleep` vs `watch_night_sleep`) with ≥ 50% overlap or start times within 5 min are merged, prioritizing rows with HRV and sleep stages and donating missing fields (HRV, avg HR, stage minutes, stage timeline) from secondary rows.
+### Sleep Deduplication & Cross-Midnight Split-Night Unification
+- **Cross-midnight unification before date bucketing:** Deduplication and split-night grouping (`≤ 3h` gap) run across the continuous sleep timeline **before** assigning each episode to a local wake date (determined by the episode's final wake timestamp). Waking briefly before midnight and sleeping past midnight stays unified on the morning wake date instead of splitting across two days.
+- **Row deduplication (`dedupeStoredSleepRows`):** Overlapping rows from parallel Xiaomi streams (`sleep` vs `watch_night_sleep`) with ≥ 50% overlap or start times within 5 min are merged, prioritizing rows with HRV and sleep stages and donating missing fields (HRV, avg HR, stage minutes, stage timeline, and longer `durationMin` boundaries) from secondary rows. On non-wear days, phone-recorded sleep fallback is preserved rather than discarded.
 - **Episode grouping (`groupSleepEpisodes`):** Consecutive sleep rows separated by ≤ 3 hours are unified into one sleep episode so a split overnight sleep (e.g., `2h 40m` + `30m awake` + `4h 30m`) is scored as one overnight sleep rather than discounting one half as a daytime nap.
-- **Overnight vs. Nap:** Any episode totaling ≥ 180 min (`3h`) counts as overnight sleep; shorter isolated episodes count as daytime naps.
+- **Primary Overnight vs. Nap:** Only the single longest episode totaling ≥ 180 min (`3h`) counts as primary overnight sleep; any shorter or secondary episode on the same date receives daytime nap credit (`35%`).
 
 ---
 
@@ -59,7 +60,7 @@ Using sample standard deviation `s = max(σ_min, SD_(n-1))` over the 60-day base
 z_{\mathrm{HRV}} = \frac{\ln(\mathrm{HRV}_{\mathrm{today}}) - \mu_{\ln\mathrm{HRV}}}{s_{\ln\mathrm{HRV}}}, \qquad z_{\mathrm{RHR}} = \frac{\mu_{\mathrm{RHR}} - \mathrm{RHR}_{\mathrm{today}}}{s_{\mathrm{RHR}}}
 ```
 
-If no prior baseline exists yet (day 1), the component defaults to `70`. Whenever any active baseline-driven component has fewer than **7 days** of history, `calibrating: true` is flagged.
+If fewer than **3 prior baseline nights** exist yet (days 1–2), the HRV/RHR component holds at neutral `70` to prevent Day-2 Z-score cliffs. Whenever any active baseline-driven component has fewer than **7 days** of history, `calibrating: true` is flagged. To avoid Jensen's inequality sign contradictions, the displayed HRV baseline mean and `hrvDeltaPct` compare against the **geometric baseline mean** `exp(mean(ln HRV))` so the `+`/`-` percentage always agrees in sign with `z_HRV`.
 
 ### Asymmetric Z-Score Mapping (`zScoreToSubScore`)
 Clamped to `z ∈ [-2.5, +2.0]` and centered at `70` when right at personal baseline, with a steeper negative slope (`-26` vs `+15` per σ) so illness, alcohol, or severe fatigue reliably registers in the Red zone:
@@ -73,10 +74,10 @@ Clamped to `z ∈ [-2.5, +2.0]` and centered at `70` when right at personal base
 | **Sub-Score** | `100` | `93` | `70` | `44` | `31` | `5` |
 
 ### Overnight SpO₂ Penalty & Zone Thresholds
-- If overnight SpO₂ average drops below `94%`, a penalty is subtracted:
+- Computed strictly from the **median** of SpO₂ readings recorded inside the primary overnight sleep window, requiring at least **`3` valid samples** (preventing a single loose-strap or daytime motion artifact from falsely penalizing Recovery). If that overnight median drops below `94%`, a penalty is subtracted:
 
 ```math
-\mathrm{Penalty}_{\mathrm{SpO}_2} = \min\left(15,\; \mathrm{round}\left((94 - \mathrm{SpO}_{2,\mathrm{avg}}) \times 5\right)\right)
+\mathrm{Penalty}_{\mathrm{SpO}_2} = \min\left(15,\; \mathrm{round}\left((94 - \mathrm{SpO}_{2,\mathrm{median}}) \times 5\right)\right)
 ```
 
 - Final score is clamped to **`1–100`** and classified into:
@@ -94,9 +95,9 @@ Quantifies cumulative daily cardiovascular load from continuous heart-rate sampl
 
 ### Step 1 — Heart Rate Reserve & Sex-Specific Banister TRIMP
 Duplicate timestamps keep the highest BPM. For each sorted sample interval:
-- **Off-wrist safeguard:** If the gap from the previous sample exceeds **15 minutes** (`900 s`), only a single `1 min` slice is credited at the current HR (preventing off-wrist inflation).
+- **Off-wrist & burst-edge safeguard:** If the gap from the previous sample exceeds **15 minutes** (`900 s`), only a single slice is credited at the current HR (using the adjacent sub-minute sampling cadence for 1-second workout bursts, or `1 min` otherwise — preventing off-wrist or burst-edge inflation).
 - **Periodic sampling smoothing:** For gaps between `1–15 min`, duration is capped at `min(10, gapSec / 60)` minutes and evaluated at the **midpoint HR** `(prevBpm + curBpm) / 2` so isolated spikes do not inflate an entire 10-minute interval.
-- **Heart Rate Reserve fraction** (falls back to `RHR = 60` if no valid resting HR in `30–110 bpm` is available):
+- **Heart Rate Reserve fraction** (falls back to the user's 60-day RHR baseline before defaulting to `RHR = 60` when today's resting HR is unavailable):
 
 ```math
 \%\mathrm{HRR} = \mathrm{clamp}\left(\frac{\mathrm{HR} - \mathrm{RHR}}{\max(40,\; \mathrm{HR}_{\max} - \mathrm{RHR})},\; 0,\; 1.05\right)
@@ -184,7 +185,7 @@ S_{\mathrm{deep}} = \min\left(100,\; \frac{\mathrm{DeepMin}}{0.20 \times \mathrm
 S_{\mathrm{stage}} = \begin{cases} 0.5\,S_{\mathrm{deep}} + 0.5\,S_{\mathrm{REM}}, & \mathrm{Deep} + \mathrm{Light} + \mathrm{REM} > 0 \\ S_{\mathrm{dur}}, & \text{no stage breakdown} \end{cases}
 ```
 
-3. **Continuity & Efficiency (8%):** Tight scale (`85% → 0`, `100% → 100`) minus a penalty only for prolonged wakefulness above `20 min` (avoiding double-counting brief awakenings already reflected in efficiency):
+3. **Continuity & Efficiency (8%):** Tight scale (`85% → 0`, `100% → 100`) minus a penalty only for prolonged wakefulness above `20 min` (avoiding double-counting brief awakenings already reflected in efficiency). For unified split-night episodes, the inter-segment awake gap between sub-sessions is included in `AwakeMin` and `Efficiency` so the score matches the awake gap shown in the hypnogram:
 
 ```math
 S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency} - 85}{15} \times 100,\; 0,\; 100\right) - \min\left(25,\; \max(0,\; \mathrm{AwakeMin} - 20)\right)\right)
@@ -203,11 +204,11 @@ S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency}
 **Source:** `packages/core/src/analytics/trainingLoad.ts`
 
 ### Acute : Chronic Workload Ratio (ACWR)
-Evaluated over up to **28 days** starting from the first day with HR data (`activeSpanDays`):
-- **Acute Load (`acuteTrimp7d`):** Daily mean raw TRIMP over the most recent `min(7, activeSpanDays)` days.
-- **Chronic Load (`chronicTrimp28d`):** Daily mean raw TRIMP over the full active span (up to 28 days).
+Evaluated over up to **28 days** starting from the first day with HR data (`activeSpanDays`), normalizing strictly by **actual worn days** (`hasHrData: true`):
+- **Acute Load (`acuteTrimp7d`):** Mean raw TRIMP per worn day over the most recent `min(7, activeSpanDays)` days.
+- **Chronic Load (`chronicTrimp28d`):** Mean raw TRIMP per worn day over the full active span (up to 28 days). Excluding non-wear days from the denominator prevents charging/off-wrist gaps from masquerading as `0`-TRIMP rest days and triggering false overreaching upon return.
 - **Partial-Day Protection:** If today is before `20:00` local time with `< 16 hours` of HR span, MiBand Pulse compares the window ending yesterday against the window including partial today and uses the higher acute window so morning checks never artificially drop your training load or weekly totals.
-- **Calibration Gate:** Requires `activeSpanDays ≥ 14` so the 7-day acute load is at most half of the chronic denominator.
+- **Calibration Gate:** Requires **`≥ 14` worn days** in the 28-day chronic window **and** **`≥ 4` worn days** in the 7-day acute window so ACWR is non-tautological and never fabricated from sparse non-wear gaps.
 - **Ratio** (the `8` TRIMP floor prevents noisy ACWR spikes for very sedentary baselines):
 
 ```math
@@ -216,7 +217,7 @@ Evaluated over up to **28 days** starting from the first day with HR data (`acti
 
 | Status | Condition | Meaning |
 | --- | --- | --- |
-| `calibrating` | `activeSpanDays < 14` | Building 2-week baseline |
+| `calibrating` | `chronicWornDays < 14` **or** `acuteWornDays < 4` | Building reliable worn-day baseline |
 | `overreaching` | `ACWR > 1.35` **and** `acuteTrimp7d ≥ 20` | Rapid load spike — injury/fatigue risk |
 | `undertraining` | `ACWR < 0.80` **or** `acuteTrimp7d < 12` | Load below chronic baseline |
 | `productive` | `1.00 ≤ ACWR ≤ 1.35` (and `acuteTrimp7d ≥ 12`) | Optimal progressive overload |
@@ -248,10 +249,10 @@ MiBand Pulse estimates VO₂ max (`mL/kg/min`) **strictly from real outdoor aero
 
 ### Prerequisites & Forgotten-Timer Safeguard
 1. A valid resting HR baseline (`30 ≤ RHR < HRmax − 20`).
-2. **Active HR-Zone Coverage Safeguard:** Whenever the band reports heart-rate zone durations (`sum(zonesSec) > 0`), at least **`65%`** of the workout's recorded duration must fall inside active HR zones (warm-up through extreme):
+2. **Active HR-Zone Coverage Safeguard:** Whenever the band reports heart-rate zone durations (`sum(zonesSec) > 0`), the workout must spend at least **`65%`** of its recorded duration inside active HR zones for **outdoor running**, or **`35%`** for **outdoor brisk walking** (whose intensity sits closer to lower HR zones):
 
 ```math
-\frac{\mathrm{warmup} + \mathrm{fatBurn} + \mathrm{aerobic} + \mathrm{anaerobic} + \mathrm{extreme}}{\mathrm{durationSec}} \ge 0.65
+\frac{\mathrm{warmup} + \mathrm{fatBurn} + \mathrm{aerobic} + \mathrm{anaerobic} + \mathrm{extreme}}{\mathrm{durationSec}} \ge \theta_{\mathrm{mode}} \qquad (\theta_{\mathrm{run}} = 0.65,\; \theta_{\mathrm{walk}} = 0.35)
 ```
 
 This automatically rejects workouts where the user forgot to stop the timer and sat or strolled afterward.
@@ -289,7 +290,8 @@ Used automatically when **no** qualifying outdoor runs exist in the past 60 days
 | Duration & Distance | `≥ 15 min` (`900 s`) **and** `≥ 1.6 km` (`1600 m` ≈ 1 mile) |
 | Speed | `83–125 m/min` (`5.0–7.5 km/h` brisk flat walk) |
 | Aerobic Effort | `30% ≤ %HRR ≤ 85%` |
-| Active Zone Coverage | `≥ 65%` (when reported) |
+| Active Zone Coverage | `≥ 35%` (when reported) |
+| Profile Prerequisites | Adult age **`≥ 18`** and explicitly configured body weight (**`30–250 kg`** in Settings — never fabricated) |
 
 **Formula — Kline et al. (1987) Rockport 1-Mile Walk Test:**
 
@@ -297,7 +299,7 @@ Used automatically when **no** qualifying outdoor runs exist in the past 60 days
 \mathrm{VO}_2\max_{\mathrm{walk}} = \mathrm{clamp}\left(132.853 - 0.0769\,W_{\mathrm{lb}} - 0.3877\,\mathrm{Age} + 6.315\,S_{\mathrm{sex}} - 3.2649\,T_{1\mathrm{mi}} - 0.1565\,\mathrm{HR}_{\mathrm{avg}},\; 20,\; 62\right)
 ```
 
-where `T_1mi = 1609.344 / v_(m/min)` (minutes per mile), `S_sex` is `1` (male), `0` (female), or `0.5` (other), and `W_lb = W_kg × 2.20462262` (falls back to reference weights `72 / 58 / 65 kg` if user weight is unset).
+where `T_1mi = 1609.344 / v_(m/min)` (minutes per mile), `S_sex` is `1` (male), `0` (female), or `0.5` (other), and `W_lb = W_kg × 2.20462262`.
 
 #### Uncalibrated State (`insufficient`)
 If neither mode has any qualifying workout in the past 60 days, `vo2Max` and `fitnessAge` return `null`, and the UI displays a prompt encouraging a 15+ min outdoor run or brisk outdoor walk alongside the user's age-sex reference norm.
@@ -342,8 +344,8 @@ Requires both height (`cm`) and weight (`kg`):
 
 ### Heart-Rate Active Calories — Flex-HR (Spurr 1988) + Keytel (2005)
 Estimates active burn above resting metabolism whenever body weight and HR samples exist:
-1. **Flex-HR Threshold:** `FlexHR = round(RHR + 0.25 × max(40, HRmax − RHR))`. Below `FlexHR`, expenditure is assumed to be covered by BMR (`0` active kcal).
-2. **Gap Handling:** Same 15-min off-wrist cap (`1 min` slice if gap `> 15 min`, midpoint HR for `1–15 min` intervals).
+1. **Flex-HR Threshold:** `FlexHR = round(RHR + 0.25 × max(40, HRmax − RHR))`, using today's RHR or the 60-day personal RHR baseline before falling back to `60 bpm`. Below `FlexHR`, expenditure is assumed to be covered by BMR (`0` active kcal).
+2. **Sleep-Window Exclusion & Gap Handling:** Confirmed sleep intervals are excluded so elevated heart rate during REM dreams, warm rooms, or illness while asleep never credits active exercise calories. Gap handling matches Strain (off-wrist `> 15 min` capped to one slice; `1–15 min` periodic intervals capped at `10 min` with midpoint HR).
 3. **Keytel et al. (2005) Total EE (`kcal/min = kJ/min ÷ 4.184`):**
    - When exercise-calibrated `VO₂ max ∈ [20, 85]` is available (higher R²):
      - Male: `-95.7735 + 0.634·HR + 0.404·VO₂max + 0.394·W_kg + 0.271·Age`
@@ -371,7 +373,8 @@ Estimates active burn above resting metabolism whenever body weight and HR sampl
 
 - **Wearable-First Hourly Aggregation (Steps & Calories):** Raw Mi Fitness entries are bucketed by local hour. Within each hour, if hardware wearable entries exist, phone mirror streams (`mihlth.xiaomi.fitness.*`, `*.phone`, `*.app`) are ignored so steps are never double-counted; if the band wasn't worn during an hour, phone entries remain available as fallback.
 - **Step Goal:** Defaults to `8,000` steps/day and can be customized per user in Settings.
-- **Daily & Workout SpO₂:** Today's card displays the mean of overnight sleep-window SpO₂ readings (falling back to all readings on that date if no overnight window exists). Each workout summary aggregates SpO₂ readings overlapping `[startTime − 30 min, endTime + 30 min]` (`spo2Avg`, `spo2Min`, `spo2Max`).
+- **Overlapping Workout Deduplication:** Parallel workout streams synced from multiple Xiaomi endpoints/devices with significant time overlap are deduplicated before aggregating calories, duration, and VO₂ max.
+- **Daily & Workout SpO₂:** Today's card displays the mean of overnight sleep-window SpO₂ readings (falling back to all readings on that date if no overnight window exists), while Recovery's low-SpO₂ penalty strictly evaluates the overnight primary-sleep median with `≥ 3` samples. Each workout summary aggregates SpO₂ readings overlapping `[startTime − 30 min, endTime + 30 min]` (`spo2Avg`, `spo2Min`, `spo2Max`) via single-query range fetch and binary search.
 
 ---
 
