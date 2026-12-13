@@ -85,6 +85,15 @@ Clamped to `z ∈ [-2.5, +2.0]` and centered at `70` when right at personal base
   - **Yellow (`34–66`):** Moderate / steady activity recommended.
   - **Red (`1–33`):** Prioritize rest and recovery.
 
+### 7-Day HRV Adaptation Status (`calculateHrvStatus`)
+To distinguish single-night noise from multi-day autonomic trends, the **Trends** HRV card also evaluates the **7-day rolling geometric mean** of overnight `ln(RMSSD)` against the personal 60-day MAD-Winsorized baseline using the **Smallest Worthwhile Change** (`SWC = 0.5 SD`, Plews / Buchheit):
+- **Requires:** `≥ 3` valid nights in the trailing 7 days and `≥ 14` nights in the 60-day prior baseline (`calibrating` otherwise).
+- **Status thresholds** on $z_{7\mathrm{d}} = (\mu_{7\mathrm{d},\ln\mathrm{HRV}} - \mu_{60\mathrm{d},\ln\mathrm{HRV}}) / s_{60\mathrm{d},\ln\mathrm{HRV}}$:
+  - `balanced`: `-0.5 ≤ z_7d ≤ +1.0` (absorbs positive fitness gains without false alerts)
+  - `unbalanced_low`: `-1.0 ≤ z_7d < -0.5`
+  - `low`: `z_7d < -1.0`
+  - `unbalanced_high`: `z_7d > +1.0` (monitor for parasympathetic saturation)
+
 ---
 
 ## 2. Cardiovascular Strain (0–100% & 0–21 Index)
@@ -133,13 +142,13 @@ Raw daily TRIMP is compressed logarithmically so early gains rise quickly while 
 | 45–60 min Zone 2–3 run | `60–120` | `57–78%` | `12.0–16.3` |
 | Hard endurance race / long ride | `180–240+` | `91–100%` | `19.1–21.0` |
 
-### Heart Rate Zones (Minutes)
-Each integrated slice `Δt_min` is bucketed by `%HRmax = effectiveBpm / HRmax`:
-- **Zone 1 (Recovery):** `50–60% HRmax`
-- **Zone 2 (Aerobic / Fat Burn):** `60–70% HRmax`
-- **Zone 3 (Tempo):** `70–80% HRmax`
-- **Zone 4 (Threshold):** `80–90% HRmax`
-- **Zone 5 (Anaerobic / VO₂ max):** `≥ 90% HRmax`
+### Heart Rate Zones (Minutes) — Karvonen `%HRR`
+Each integrated slice `Δt_min` is bucketed by **Karvonen Heart Rate Reserve (`%HRR`)** (Swain & Leutholtz 1997; ACSM), unifying the five-zone model with TRIMP, VO₂ max, and Flex-HR so individuals with low resting heart rates are not falsely credited aerobic minutes during everyday walking:
+- **Zone 1 (Warm-up / Easy):** `50–60% HRR`
+- **Zone 2 (Aerobic / Fat Burn):** `60–70% HRR`
+- **Zone 3 (Tempo):** `70–80% HRR`
+- **Zone 4 (Threshold):** `80–90% HRR`
+- **Zone 5 (Anaerobic / VO₂ max):** `≥ 90% HRR`
 
 ---
 
@@ -175,27 +184,33 @@ Let `r = min(1, EffectiveDuration / max(180, SleepNeed))`.
 S_{\mathrm{dur}} = r^{1.85} \times 100
 ```
 
-2. **Restorative Sleep Stages (22%):** Evaluates Deep sleep against `20%` of Sleep Need and REM against `23%` of Sleep Need (falls back to `S_dur` only if the band recorded no stage breakdown):
+2. **Restorative Sleep Stages (20%):** Evaluates Deep sleep (`20%` target) and REM (`23%` target) against **actual staged sleep duration** (`StagedMin = Deep + Light + REM`, Ohayon et al. 2004 adult PSG norms) so prior sleep debt is not double-penalized across both Duration and Stages (falls back to `S_dur` only if no stage breakdown exists):
 
 ```math
-S_{\mathrm{deep}} = \min\left(100,\; \frac{\mathrm{DeepMin}}{0.20 \times \mathrm{SleepNeed}} \times 100\right), \qquad S_{\mathrm{REM}} = \min\left(100,\; \frac{\mathrm{REMMin}}{0.23 \times \mathrm{SleepNeed}} \times 100\right)
+S_{\mathrm{deep}} = \min\left(100,\; \frac{\mathrm{DeepMin}}{0.20 \times \mathrm{StagedMin}} \times 100\right), \qquad S_{\mathrm{REM}} = \min\left(100,\; \frac{\mathrm{REMMin}}{0.23 \times \mathrm{StagedMin}} \times 100\right)
 ```
 
 ```math
-S_{\mathrm{stage}} = \begin{cases} 0.5\,S_{\mathrm{deep}} + 0.5\,S_{\mathrm{REM}}, & \mathrm{Deep} + \mathrm{Light} + \mathrm{REM} > 0 \\ S_{\mathrm{dur}}, & \text{no stage breakdown} \end{cases}
+S_{\mathrm{stage}} = \begin{cases} 0.5\,S_{\mathrm{deep}} + 0.5\,S_{\mathrm{REM}}, & \mathrm{StagedMin} > 0 \\ S_{\mathrm{dur}}, & \text{no stage breakdown} \end{cases}
 ```
 
-3. **Continuity & Efficiency (8%):** Tight scale (`85% → 0`, `100% → 100`) minus a penalty only for prolonged wakefulness above `20 min` (avoiding double-counting brief awakenings already reflected in efficiency). For unified split-night episodes, the inter-segment awake gap between sub-sessions is included in `AwakeMin` and `Efficiency` so the score matches the awake gap shown in the hypnogram:
+3. **Continuity & Efficiency (10%) — Ohayon et al. (2017) NSF Consensus:** Scales efficiency from `75% → 0` through `85% → 50` (NSF "appropriate" threshold) to `95%+ → 100`, minus bounded penalties for prolonged wake after sleep onset (`WASO > 20 min`, max `-20`), delayed sleep onset latency (`SOL > 30 min`, `0.5/min`, max `-15`), and frequent awakenings (`> 1 bout`, `5/bout`, max `-15`). Split-night inter-segment awake gaps are included in `AwakeMin` and `Efficiency`:
 
 ```math
-S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency} - 85}{15} \times 100,\; 0,\; 100\right) - \min\left(25,\; \max(0,\; \mathrm{AwakeMin} - 20)\right)\right)
+S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency} - 75}{20} \times 100,\; 0,\; 100\right) - P_{\mathrm{WASO}} - P_{\mathrm{SOL}} - P_{\mathrm{awk}}\right)
 ```
 
 4. **Final Score** (anchored by a duration ceiling so a 5-hour night cannot score 90 just from high efficiency):
 
 ```math
-\mathrm{SleepScore} = \mathrm{round}\left(\mathrm{clamp}\left(0.70\,S_{\mathrm{dur}} + 0.22\,S_{\mathrm{stage}} + 0.08\,S_{\mathrm{cont}},\; 0,\; \min(100,\; \mathrm{round}(100r + 2))\right)\right)
+\mathrm{SleepScore} = \mathrm{round}\left(\mathrm{clamp}\left(0.70\,S_{\mathrm{dur}} + 0.20\,S_{\mathrm{stage}} + 0.10\,S_{\mathrm{cont}},\; 0,\; \min(100,\; \mathrm{round}(100r + 2))\right)\right)
 ```
+
+### Overnight HR Dip Timing (`calculateOvernightHrDip`)
+When continuous overnight heart-rate samples cover at least `50%` of a primary sleep window (`≥ 3h`, `≥ 12` samples across `≥ 4` 15-minute bins), MiBand Pulse smooths HR into 15-minute bin medians to locate the true overnight HR nadir without optical single-sample spikes:
+- **Early (`≤ 50%` of sleep span):** Rapid parasympathetic dominance and restorative recovery curve.
+- **Mid (`51–75%`):** Typical overnight cardiovascular stabilization.
+- **Late (`> 75%`):** Delayed HR recovery, often linked to late meals, evening intense exercise, alcohol, or acute physiological strain.
 
 ---
 
@@ -203,12 +218,13 @@ S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency}
 
 **Source:** `packages/core/src/analytics/trainingLoad.ts`
 
-### Acute : Chronic Workload Ratio (ACWR)
-Evaluated over up to **28 days** starting from the first day with HR data (`activeSpanDays`), normalizing strictly by **actual worn days** (`hasHrData: true`):
-- **Acute Load (`acuteTrimp7d`):** Mean raw TRIMP per worn day over the most recent `min(7, activeSpanDays)` days.
-- **Chronic Load (`chronicTrimp28d`):** Mean raw TRIMP per worn day over the full active span (up to 28 days). Excluding non-wear days from the denominator prevents charging/off-wrist gaps from masquerading as `0`-TRIMP rest days and triggering false overreaching upon return.
-- **Partial-Day Protection:** If today is before `20:00` local time with `< 16 hours` of HR span, MiBand Pulse compares the window ending yesterday against the window including partial today and uses the higher acute window so morning checks never artificially drop your training load or weekly totals.
-- **Calibration Gate:** Requires **`≥ 14` worn days** in the 28-day chronic window **and** **`≥ 4` worn days** in the 7-day acute window so ACWR is non-tautological and never fabricated from sparse non-wear gaps.
+### Acute : Chronic Workload Ratio (ACWR) — Bias-Corrected Williams (2017) EWMA
+Evaluated using **Bias-Corrected Exponentially Weighted Moving Averages (EWMA)** over a **56-day lookback** (`(1 - 2/29)^55 < 2%` tail residual, shared identically across `Today`, `Trends`, and `Activity`), eliminating the classic 7-day rolling-average "eclipse" cliff where a past hard workout dropping out of the 7-day window causes ACWR to move opposite to today's effort:
+- **Decay Constants:** $\lambda_a = 2 / (7 + 1) = 0.25$ (7-day acute load) and $\lambda_c = 2 / (28 + 1) \approx 0.06897$ (28-day chronic fitness base).
+- **Zero-Bias Normalization:** Accumulates $S_t = \lambda x_t + (1 - \lambda) S_{t-1}$ and $W_t = \lambda + (1 - \lambda) W_{t-1}$ with $\mathrm{EWMA}_t = S_t / W_t$, removing Day-1 anchor bias on shorter histories while converging asymptotically to exact Williams (2017) EWMA.
+- **Non-Wear Gap Policy:** Short off-wrist gaps (`≤ 7` consecutive days without HR data) pause EWMA decay so charging/travel breaks do not create false overreaching upon return; prolonged gaps (`> 7` consecutive missing days) resume normal zero-load decay to reflect genuine detraining.
+- **Partial-Day Protection:** If today is before `20:00` local time with `< 16 hours` of HR span, MiBand Pulse compares the EWMA ending yesterday against the EWMA including partial today and uses the higher acute window so morning checks (`TRIMP ≈ 0`) never drag acute load down by 25%.
+- **Calibration Gate (trailing 28 days):** Requires **`≥ 14` worn days** in the trailing 28-day window **and** **`≥ 4` worn days** in the trailing 7-day window (an early ratio displays starting at `≥ 8` worn days in 28d).
 - **Ratio** (the `8` TRIMP floor prevents noisy ACWR spikes for very sedentary baselines):
 
 ```math
@@ -260,7 +276,7 @@ This automatically rejects workouts where the user forgot to stop the timer and 
 ### Dual-Mode Exercise Calibration
 
 #### Priority 1 — Flat Outdoor Running (`running_calibrated`)
-Uses up to the **5 most recent** qualifying flat outdoor runs and takes their **median** (protecting against single-day outliers).
+Collects up to the **10 most recent** qualifying flat outdoor runs within the 60-day window and smooths them in **chronological order (oldest → newest)** via a clamped EWMA (`α = 0.30`, anchoring the first 2 sessions via their mean and clamping any single-session jump to `±2.5 mL/kg/min`). This tracks genuine fitness progression faster than an unweighted median while resisting hot-day or fatigued-day outliers.
 
 | Criterion | Requirement |
 | --- | --- |
@@ -291,7 +307,7 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 > **Tip on `HRmax`:** Age-based `HRmax` (`208 − 0.7 × age`) has an individual SD of ~`±10–12 bpm`. Setting your true observed **Custom Max HR** in **Settings** improves `%HRR` and VO₂ max accuracy.
 
 #### Priority 2 — Flat Outdoor Brisk Walking (`walking_calibrated`)
-Used automatically when **no** qualifying outdoor runs exist in the past 60 days. Takes the **median** of up to the 5 most recent qualifying brisk walks.
+Used automatically when **no** qualifying outdoor runs exist in the past 60 days, applying the same chronological clamped EWMA independently across up to the 10 most recent qualifying brisk walks.
 
 | Criterion | Requirement |
 | --- | --- |
@@ -352,27 +368,26 @@ Requires both height (`cm`) and weight (`kg`):
 \mathrm{BMR} = \mathrm{round}\left(10\,W_{\mathrm{kg}} + 6.25\,H_{\mathrm{cm}} - 5\,\mathrm{Age} + c_{\mathrm{sex}}\right), \qquad c_{\mathrm{sex}} = \begin{cases} +5, & \text{male} \\ -161, & \text{female} \\ -78, & \text{other} \end{cases}
 ```
 
-### Heart-Rate Active Calories — Flex-HR (Spurr 1988) + Keytel (2005)
+### Heart-Rate Active Calories — Flex-HR (Spurr 1988) + Keytel Eq2 (2005) + Step NEAT
 Estimates active burn above resting metabolism whenever body weight and HR samples exist:
-1. **Flex-HR Threshold:** `FlexHR = round(RHR + 0.25 × max(40, HRmax − RHR))`, using today's RHR or the 60-day personal RHR baseline before falling back to `60 bpm`. Below `FlexHR`, expenditure is assumed to be covered by BMR (`0` active kcal).
+1. **Flex-HR Threshold:** `FlexHR = max(95, round(RHR + 0.30 × max(40, HRmax − RHR)))`, using today's RHR or the 60-day personal RHR baseline before falling back to `60 bpm`. Raising the floor to `95 bpm` avoids crediting seated stress, posture changes, or caffeine as exercise.
 2. **Sleep-Window Exclusion & Gap Handling:** Confirmed sleep intervals are excluded so elevated heart rate during REM dreams, warm rooms, or illness while asleep never credits active exercise calories. Gap handling matches Strain (off-wrist `> 15 min` capped to one slice; `1–15 min` periodic intervals capped at `10 min` with midpoint HR).
-3. **Keytel et al. (2005) Total EE (`kcal/min = kJ/min ÷ 4.184`):**
-   - When exercise-calibrated `VO₂ max ∈ [20, 85]` is available (higher R²):
+3. **Unified Keytel et al. (2005) Equation 2 (`kcal/min = kJ/min ÷ 4.184`):**
+   - Always uses Keytel's higher-R² VO₂max-inclusive equation (which has strictly positive weight coefficients for both sexes). When exercise-calibrated `VO₂ max ∈ [20, 85]` is not yet available, it substitutes the age- and sex-matched **FRIEND Registry 50th-percentile norm**, eliminating the ~50% cliff when transitioning from uncalibrated to calibrated status:
      - Male: `-95.7735 + 0.634·HR + 0.404·VO₂max + 0.394·W_kg + 0.271·Age`
      - Female: `-59.3954 + 0.450·HR + 0.380·VO₂max + 0.103·W_kg + 0.274·Age`
-   - Otherwise (standard HR-only Keytel equation):
-     - Male: `-55.0969 + 0.6309·HR + 0.1988·W_kg + 0.2017·Age`
-     - Female: `-20.4022 + 0.4472·HR − 0.1263·W_kg + 0.0740·Age`
-   - Other/unspecified sex uses the exact midpoint of the male and female equations.
-4. **Borderline Ramp & Net Active Burn:** Over the first `10 bpm` above `FlexHR`, active burn ramps linearly (`ramp = min(1, (HR − FlexHR + 1) / 10)`) so brief posture or stress elevations do not jump straight to exercise-level burn:
+     - Other/unspecified sex uses the exact midpoint of the male and female equations.
+4. **Borderline Ramp & Net HR Active Burn:** Over the first `12 bpm` above `FlexHR`, active burn ramps linearly (`ramp = min(1, (HR − FlexHR + 1) / 12)`):
 
 ```math
 \mathrm{ActiveKcal}_{\mathrm{slice}} = \max\left(0,\; \mathrm{EE}_{\mathrm{Keytel}} - \frac{\mathrm{BMR}}{1440}\right) \times \mathrm{ramp} \times \Delta t_{\min}
 ```
 
+5. **Non-Exercise Step NEAT:** Everyday walking that remains below `FlexHR` is credited via `nonExerciseSteps = max(0, dailySteps − steppingActiveMinutes × 95)` at `0.032 kcal/step × (W_kg / 70)`. Non-step workout intervals (e.g., cycling, swimming, strength) are excluded from `steppingActiveMinutes` so bike rides never erase walking NEAT from the rest of the day.
+
 ### Device Reconciliation & Total Burn
-- `deviceKcal = max(Mi Fitness daily active calories, sum of recorded workout calories)`.
-- When HR coverage `≥ 30 min` and HR-estimated active kcal `≥ deviceKcal`, MiBand Pulse uses the HR estimate (`source: 'heart_rate'`); otherwise if `deviceKcal > 0`, it adopts `deviceKcal` (`source: 'device'`) so logged workouts are never undercounted.
+- When body weight is configured and all-day HR coverage is **`≥ 120 min`**, MiBand Pulse directly trusts the calibrated HR + NEAT estimate (`source: 'heart_rate'`) so inflated device sedentary calories never override it, while still adding calories from any logged workout that had zero HR samples during its window.
+- When body weight is unset or HR coverage is sparse (`< 120 min`), MiBand Pulse falls back to `deviceKcal = max(Mi Fitness daily active calories, sum of recorded workout calories)` (`source: 'device'`).
 - `TotalCalories = BMR + ActiveCalories` (when BMR is available).
 
 ---
@@ -399,3 +414,8 @@ Estimates active burn above resting metabolism whenever body weight and HR sampl
 7. **Mifflin MD, St Jeor ST, et al.** *A new predictive equation for resting energy expenditure in healthy individuals.* Am J Clin Nutr. 1990;51(2):241–247.
 8. **Spurr GB, Prentice AM, Murgatroyd PR, et al.** *Energy expenditure from minute-by-minute heart-rate recording: comparison with indirect calorimetry (Flex-HR).* Am J Clin Nutr. 1988;48(3):552–559.
 9. **Keytel LR, Goedecke JH, Noakes TD, et al.** *Prediction of energy expenditure from heart rate monitoring during submaximal exercise.* J Sports Sci. 2005;23(3):289–297.
+10. **Williams S, West S, Cross MJ, Stokes KA.** *Better way to determine the acute:chronic workload ratio?* Br J Sports Med. 2017;51(3):209–210.
+11. **Swain DP, Leutholtz BC.** *Heart rate reserve is equivalent to %VO₂ reserve, not to %VO₂max.* Med Sci Sports Exerc. 1997;29(3):410–414.
+12. **Ohayon M, Wickwire EM, Hirshkowitz M, et al.** *National Sleep Foundation's sleep quality recommendations: first report.* Sleep Health. 2017;3(1):6–19.
+13. **Ohayon MM, Carskadon MA, Guilleminault C, Vitiello MV.** *Meta-analysis of quantitative sleep parameters from childhood to old age in healthy individuals.* Sleep. 2004;27(7):1255–1273.
+14. **Hall C, Figueroa A, Fernhall B, Kanaley JA.** *Energy expenditure of walking and running: comparison with prediction equations.* Med Sci Sports Exerc. 2004;36(12):2128–2134.

@@ -85,6 +85,15 @@ z_{\mathrm{HRV}} = \frac{\ln(\mathrm{HRV}_{\mathrm{today}}) - \mu_{\ln\mathrm{HR
   - **黃燈（`34–66`）**：狀態平穩，適合中度有氧或常規活動。
   - **紅燈（`1–33`）**：恢復偏低，建議以休息或低強度恢復為主。
 
+### 7 日 HRV 平衡狀態（`calculateHrvStatus`）
+為了區分單晚波動與連續數天的自主神經趨勢，**趨勢頁（Trends）** HRV 卡片另以近 7 晚 `ln(RMSSD)` 幾何均值對照 60 天 MAD-Winsorized 個人基準的**最小有意義變化（SWC = 0.5 SD，Plews / Buchheit）**：
+- **校準條件**：近 7 天至少有 `≥ 3` 晚且 60 天先前基準累積 `≥ 14` 晚有效 HRV（未滿則顯示 `calibrating`）。
+- **分級門檻**（以 $z_{7\mathrm{d}} = (\mu_{7\mathrm{d},\ln\mathrm{HRV}} - \mu_{60\mathrm{d},\ln\mathrm{HRV}}) / s_{60\mathrm{d},\ln\mathrm{HRV}}$ 判定）：
+  - `balanced`（平衡）：`-0.5 ≤ z_7d ≤ +1.0`（涵蓋正向體能進步，不誤報失衡）
+  - `unbalanced_low`（略低）：`-1.0 ≤ z_7d < -0.5`
+  - `low`（偏低）：`z_7d < -1.0`
+  - `unbalanced_high`（偏高）：`z_7d > +1.0`（副交感飽和觀察）
+
 ---
 
 ## 2. 心血管運動負荷 Strain（0–100% / 0–21）
@@ -133,13 +142,13 @@ t = \min\left(1,\; \frac{\%\mathrm{HRR} - 0.25}{0.25}\right), \qquad w = 0.12 + 
 | Zone 2–3 慢跑 45–60 分鐘 | `60–120` | `57–78%` | `12.0–16.3` |
 | 高強度耐力賽／長距離騎行 | `180–240+` | `91–100%` | `19.1–21.0` |
 
-### 五大心率區間（分鐘）
-依 `%HRmax = effectiveBpm / HRmax` 分區累計：
-- **Zone 1（恢復暖身）**：`50–60% HRmax`
-- **Zone 2（有氧燃脂）**：`60–70% HRmax`
-- **Zone 3（節奏有氧）**：`70–80% HRmax`
-- **Zone 4（乳酸閾值）**：`80–90% HRmax`
-- **Zone 5（無氧極限）**：`≥ 90% HRmax`
+### 五大心率區間（分鐘）— Karvonen `%HRR`
+依 **Karvonen 心率儲備（`%HRR`）**（Swain & Leutholtz 1997；ACSM）分區累計，與 TRIMP、VO₂ max、Flex-HR 統一採用相同儲備心率基準，避免靜息心率較低者在日常步行時被誤計入有氧區間：
+- **Zone 1（暖身／輕鬆）**：`50–60% HRR`
+- **Zone 2（有氧／燃脂）**：`60–70% HRR`
+- **Zone 3（節奏／有氧強化）**：`70–80% HRR`
+- **Zone 4（乳酸閾值）**：`80–90% HRR`
+- **Zone 5（無氧／VO₂ max）**：`≥ 90% HRR`
 
 ---
 
@@ -175,27 +184,33 @@ t = \min\left(1,\; \frac{\%\mathrm{HRR} - 0.25}{0.25}\right), \qquad w = 0.12 + 
 S_{\mathrm{dur}} = r^{1.85} \times 100
 ```
 
-2. **修復性深眠＋REM 比例（22%）**：深眠目標為睡眠需求的 `20%`、REM 目標為 `23%`（手環未記錄分期時退回 `S_dur`）：
+2. **修復性深眠＋REM 結構（20%）**：深眠（`20%`）與 REM（`23%`）改對照**實際已分期睡眠時長**（`StagedMin = Deep + Light + REM`，Ohayon et al. 2004 成人 PSG 常模），消除前日睡眠債在時長與結構兩端重複扣分的問題（手環未記錄分期時退回 `S_dur`）：
 
 ```math
-S_{\mathrm{deep}} = \min\left(100,\; \frac{\mathrm{DeepMin}}{0.20 \times \mathrm{SleepNeed}} \times 100\right), \qquad S_{\mathrm{REM}} = \min\left(100,\; \frac{\mathrm{REMMin}}{0.23 \times \mathrm{SleepNeed}} \times 100\right)
+S_{\mathrm{deep}} = \min\left(100,\; \frac{\mathrm{DeepMin}}{0.20 \times \mathrm{StagedMin}} \times 100\right), \qquad S_{\mathrm{REM}} = \min\left(100,\; \frac{\mathrm{REMMin}}{0.23 \times \mathrm{StagedMin}} \times 100\right)
 ```
 
 ```math
-S_{\mathrm{stage}} = \begin{cases} 0.5\,S_{\mathrm{deep}} + 0.5\,S_{\mathrm{REM}}, & \mathrm{Deep} + \mathrm{Light} + \mathrm{REM} > 0 \\ S_{\mathrm{dur}}, & \text{no stage breakdown} \end{cases}
+S_{\mathrm{stage}} = \begin{cases} 0.5\,S_{\mathrm{deep}} + 0.5\,S_{\mathrm{REM}}, & \mathrm{StagedMin} > 0 \\ S_{\mathrm{dur}}, & \text{no stage breakdown} \end{cases}
 ```
 
-3. **連續性與睡眠效率（8%）**：緊縮效率尺標（`85% → 0`、`100% → 100`），僅針對超過 `20 分鐘` 的長清醒時間額外扣分（避免與效率重複計罰）。針對合併後的分段夜眠，系統會將各分段之間的清醒空檔一併計入 `AwakeMin` 與 `Efficiency`，與睡眠圖表呈現的清醒區段完全對齊：
+3. **連續性與睡眠效率（10%）— Ohayon et al. (2017) NSF 共識**：效率以 `75% → 0`、`85% → 50`（NSF 良好門檻）、`95%+ → 100` 計分，並對超過 `20 分鐘` 的夜醒總長（`WASO`，上限扣 20）、超過 `30 分鐘` 的入睡耗時（`SOL`，每分扣 0.5，上限扣 15）及超過 `1 次` 的夜醒次數（每次扣 5，上限扣 15）適度扣分；合併分段夜眠時亦會把中間清醒空檔納入計算：
 
 ```math
-S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency} - 85}{15} \times 100,\; 0,\; 100\right) - \min\left(25,\; \max(0,\; \mathrm{AwakeMin} - 20)\right)\right)
+S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency} - 75}{20} \times 100,\; 0,\; 100\right) - P_{\mathrm{WASO}} - P_{\mathrm{SOL}} - P_{\mathrm{awk}}\right)
 ```
 
-4. **最終分數**（加入時長天花板 `min(100, round(100r + 2))`，確保只睡 5 小時不會因高效率拿到 90 分）：
+4. **最終分數**（維持時長天花板 `min(100, round(100r + 2))`，確保只睡 5 小時不會因高效率拿到 90 分）：
 
 ```math
-\mathrm{SleepScore} = \mathrm{round}\left(\mathrm{clamp}\left(0.70\,S_{\mathrm{dur}} + 0.22\,S_{\mathrm{stage}} + 0.08\,S_{\mathrm{cont}},\; 0,\; \min(100,\; \mathrm{round}(100r + 2))\right)\right)
+\mathrm{SleepScore} = \mathrm{round}\left(\mathrm{clamp}\left(0.70\,S_{\mathrm{dur}} + 0.20\,S_{\mathrm{stage}} + 0.10\,S_{\mathrm{cont}},\; 0,\; \min(100,\; \mathrm{round}(100r + 2))\right)\right)
 ```
+
+### 夜間心率最低點時機（`calculateOvernightHrDip`）
+當夜間連續心率覆蓋主睡眠視窗（`≥ 3 小時`）達 `50%` 以上且具 `≥ 12` 筆樣本（分佈於 `≥ 4` 個 15 分鐘區段）時，系統以 15 分鐘中位數平滑濾除光學單點毛刺，找出真正夜間心率最低點所在位置：
+- **前半夜回落（`≤ 50%`）**：副交感神經快速主導，代表恢復節奏良好。
+- **中段回落（`51–75%`）**：一般正常的夜間心率穩定曲線。
+- **延後回落（`> 75%`）**：心率整夜偏晚才降到谷底，常見於宵夜、晚間劇烈運動、飲酒或身體負荷偏高。
 
 ---
 
@@ -203,12 +218,13 @@ S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency}
 
 **程式碼：** `packages/core/src/analytics/trainingLoad.ts`
 
-### 急慢性訓練負荷比（ACWR）
-取最近最多 **28 天**（從第一筆有心率資料之日開始計算 `activeSpanDays`），並嚴格以**實際配戴天數**（`hasHrData: true`）作為分母：
-- **7 天急性負荷（`acuteTrimp7d`）**：最近 `min(7, activeSpanDays)` 天內，有配戴日的日均 TRIMP。
-- **28 天慢性負荷（`chronicTrimp28d`）**：整個有效區間（最多 28 天）內，有配戴日的日均 TRIMP。將未配戴日排除於分母之外，可防止忘戴或充電空檔被誤當成 `0` TRIMP 休息日、拉低長期基準而在重新配戴時誤報過度訓練。
-- **當日未滿保護**：若今天尚未到晚上 `20:00` 且心率跨度 `< 16 小時`，系統會比較「截至昨天」與「含今日半天」兩個視窗並採較高急性負荷，避免一大早查看時 ACWR 或週有氧分鐘被拖低。
-- **校正門檻**：需在 28 天內累積滿 **`14` 個配戴日**，且最近 7 天內至少有 **`4` 個配戴日**，才輸出 ACWR，避免稀疏配戴資料產出失真比值。
+### 急慢性訓練負荷比（ACWR）— 零偏差 Williams (2017) EWMA
+採用 **零偏差指數加權移動平均（Bias-Corrected EWMA）** 並於 `Today`、`Trends`、`Activity` 統一回溯 **56 天**（第 56 天殘餘權重 `< 2%`），徹底消除等權 7 天滾動平均因 7 天前重訓練掉出視窗造成的「斷崖倒掛（Eclipse Effect）」：
+- **衰減常數**：急性負荷 $\lambda_a = 2 / (7 + 1) = 0.25$、慢性體能基準 $\lambda_c = 2 / (28 + 1) \approx 0.06897$。
+- **零偏差正規化**：累計 $S_t = \lambda x_t + (1 - \lambda) S_{t-1}$ 與 $W_t = \lambda + (1 - \lambda) W_{t-1}$，取 $\mathrm{EWMA}_t = S_t / W_t$，消除短期歷史被 Day 1 單日運動量錨定拉偏的問題，並隨天數增加收斂為標準 Williams (2017) EWMA。
+- **未配戴空檔政策**：連續 `≤ 7` 天未配戴暫停衰減（避免短途旅行／充電空檔在回戴後誤報過度訓練）；連續超過 `7` 天未配戴起以 `0` 負荷正常衰減以反映真實退訓。
+- **當日未滿保護**：若今天尚未到晚上 `20:00` 且心率跨度 `< 16 小時`，比較「截至昨日 EWMA」與「含今日半天 EWMA」並採較高急性負荷，避免早上剛起床就被拉低 25%。
+- **校正門檻（鎖定近 28 天）**：需在近 28 天內累積滿 **`14` 個配戴日**且近 7 天至少 **`4` 個配戴日**才脫離校準狀態（滿 8 天起顯示早期倍數）。
 - **計算公式**（分母下限 `8` 避免極低活動量時比例劇烈震盪）：
 
 ```math
@@ -260,7 +276,7 @@ MiBand Pulse **完全依據近 60 天真實戶外有氧運動**推估 VO₂ max�
 ### 雙模式純運動校正
 
 #### 優先模式一：平地戶外跑步（`running_calibrated`）
-取近 60 天內最新最多 **5 趟**合格平地戶外跑步，計算單次 VO₂ max 後取**中位數**（避免單次異常干擾）。
+取近 60 天內最新最多 **10 趟**合格平地戶外跑步，依**由舊到新時間順序**套用鉗制 EWMA 平滑（`α = 0.30`，前 2 趟取平均錨定、單趟變動上限 `±2.5 mL/kg/min`），進步時比等權中位數更即時跟上，遇單趟悶熱或疲勞跑也能穩健濾除離群值。
 
 | 檢核項目 | 條件 |
 | --- | --- |
@@ -291,7 +307,7 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 > **最大心率校正小提醒：** 年齡推估公式（`208 − 0.7 × Age`）的個體標準差約 `±10–12 bpm`。若你清楚自己在全力運動時實測過的最大心率，建議於 **「設定 → 自訂最大心率」** 填入，可讓 `%HRR` 與 `VO₂ max` 更貼合個人真實狀態。
 
 #### 優先模式二：平地戶外快走（`walking_calibrated`）
-當近 60 天內**沒有**合格戶外跑步時自動啟用，取最新最多 5 趟合格戶外快走的**中位數**。
+當近 60 天內**沒有**合格戶外跑步時自動啟用，對最新最多 10 趟合格戶外快走獨立套用相同的由舊到新鉗制 EWMA 平滑。
 
 | 檢核項目 | 條件 |
 | --- | --- |
@@ -352,27 +368,26 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 \mathrm{BMR} = \mathrm{round}\left(10\,W_{\mathrm{kg}} + 6.25\,H_{\mathrm{cm}} - 5\,\mathrm{Age} + c_{\mathrm{sex}}\right), \qquad c_{\mathrm{sex}} = \begin{cases} +5, & \text{male} \\ -161, & \text{female} \\ -78, & \text{other} \end{cases}
 ```
 
-### 心率活動消耗 — Flex-HR（Spurr 1988）＋ Keytel (2005)
+### 心率活動消耗 — Flex-HR（Spurr 1988）＋ Keytel Eq2 (2005) ＋ 步行 NEAT
 只要設定體重且有心率紀錄，即使沒按運動模式也能估算日常活動消耗：
-1. **Flex-HR 門檻**：`FlexHR = round(RHR + 0.25 × max(40, HRmax − RHR))`（無當日靜息心率時優先採 60 天個人基準，最後才退回 `60 bpm`）。低於此門檻視為靜息狀態，已由 BMR 涵蓋，不重複計入活動熱量。
+1. **Flex-HR 門檻**：`FlexHR = max(95, round(RHR + 0.30 × max(40, HRmax − RHR)))`（無當日靜息心率時優先採 60 天個人基準，最後才退回 `60 bpm`）。`95 bpm` 下限可避免靜坐壓力、起身姿勢變化或咖啡因心率被灌水成運動消耗。
 2. **睡眠區間排除與斷點處理**：系統會明確排除已確認的睡眠時段，避免睡夢中、室溫偏高或生病時心率上升被誤計為運動熱量；離腕超過 15 分鐘與 `1–15 分鐘` 間隔（上限 `10 分鐘` 採中點心率）皆與 Strain 模型完全一致。
-3. **Keytel et al. (2005) 總消耗公式（`kcal/min = kJ/min ÷ 4.184`）**：
-   - 若具備運動校正後的 `VO₂ max ∈ [20, 85]`，採用精度更高的含 VO₂ max 公式：
+3. **全面統一 Keytel et al. (2005) Equation 2（`kcal/min = kJ/min ÷ 4.184`）**：
+   - 全程使用精度較高且對男女體重皆為正係數的含 VO₂ max 公式；若尚無運動校正後的 `VO₂ max ∈ [20, 85]`，自動代入同齡同性別 **FRIEND 常模中位數**，徹底消除校正前後約 50% 的跳變斷崖：
      - 男性：`-95.7735 + 0.634·HR + 0.404·VO₂max + 0.394·W_kg + 0.271·Age`
      - 女性：`-59.3954 + 0.450·HR + 0.380·VO₂max + 0.103·W_kg + 0.274·Age`
-   - 否則採用標準心率公式：
-     - 男性：`-55.0969 + 0.6309·HR + 0.1988·W_kg + 0.2017·Age`
-     - 女性：`-20.4022 + 0.4472·HR − 0.1263·W_kg + 0.0740·Age`
-   - 其他性別取男女公式中點。
-4. **過渡斜坡與淨活動消耗**：在超過 `FlexHR` 的前 `10 bpm` 內採線性漸入（`ramp = min(1, (HR − FlexHR + 1) / 10)`），避免緊張或起身瞬間心率微升就跳成運動等級消耗，再扣除該分鐘的基礎代謝 `BMR / 1440`：
+     - 其他性別取男女公式中點。
+4. **過渡斜坡與淨心率消耗**：在超過 `FlexHR` 的前 `12 bpm` 內採線性漸入（`ramp = min(1, (HR − FlexHR + 1) / 12)`），再扣除該分鐘的基礎代謝 `BMR / 1440`：
 
 ```math
 \mathrm{ActiveKcal}_{\mathrm{slice}} = \max\left(0,\; \mathrm{EE}_{\mathrm{Keytel}} - \frac{\mathrm{BMR}}{1440}\right) \times \mathrm{ramp} \times \Delta t_{\min}
 ```
 
+5. **低心率非運動步行 NEAT**：針對低於 `FlexHR` 的日常步行，依 `nonExerciseSteps = max(0, dailySteps − steppingActiveMinutes × 95)` 以 `0.032 kcal/步 × (W_kg / 70)` 補計真實日常消耗；且排除騎行、游泳、重訓等非步行運動時段，避免高心率騎車把白天步行消耗歸零。
+
 ### 手環熱量整合與全日總消耗
-- `deviceKcal = max(小米手環當日活動熱量, 當日所有運動紀錄熱量加總)`。
-- 當日心率覆蓋 `≥ 30 分鐘` 且心率估算值 `≥ deviceKcal` 時採心率估算（`heart_rate`）；若手環紀錄更高則採手環值（`device`），確保有紀錄的運動不會被低估。
+- 當使用者有填寫體重且全日心率覆蓋 **`≥ 120 分鐘`** 時，系統直接信任校正後的 `HR + NEAT` 模型（`source: 'heart_rate'`），不再被手環靜態灌水值覆蓋；若當日存在完全無心率樣本涵蓋的獨立運動紀錄，仍會額外補計該筆運動熱量。
+- 未填體重或當日配戴不足 2 小時時，退回 `deviceKcal = max(小米手環當日活動熱量, 當日所有運動紀錄熱量加總)`（`source: 'device'`）。
 - `估計總消耗 = BMR + 活動消耗`。
 
 ---
@@ -399,3 +414,8 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 7. **Mifflin MD, St Jeor ST, et al.** *A new predictive equation for resting energy expenditure in healthy individuals.* Am J Clin Nutr. 1990;51(2):241–247.
 8. **Spurr GB, Prentice AM, Murgatroyd PR, et al.** *Energy expenditure from minute-by-minute heart-rate recording (Flex-HR).* Am J Clin Nutr. 1988;48(3):552–559.
 9. **Keytel LR, Goedecke JH, Noakes TD, et al.** *Prediction of energy expenditure from heart rate monitoring during submaximal exercise.* J Sports Sci. 2005;23(3):289–297.
+10. **Williams S, West S, Cross MJ, Stokes KA.** *Better way to determine the acute:chronic workload ratio?* Br J Sports Med. 2017;51(3):209–210.
+11. **Swain DP, Leutholtz BC.** *Heart rate reserve is equivalent to %VO₂ reserve, not to %VO₂max.* Med Sci Sports Exerc. 1997;29(3):410–414.
+12. **Ohayon M, Wickwire EM, Hirshkowitz M, et al.** *National Sleep Foundation's sleep quality recommendations: first report.* Sleep Health. 2017;3(1):6–19.
+13. **Ohayon MM, Carskadon MA, Guilleminault C, Vitiello MV.** *Meta-analysis of quantitative sleep parameters from childhood to old age in healthy individuals.* Sleep. 2004;27(7):1255–1273.
+14. **Hall C, Figueroa A, Fernhall B, Kanaley JA.** *Energy expenditure of walking and running: comparison with prediction equations.* Med Sci Sports Exerc. 2004;36(12):2128–2134.
