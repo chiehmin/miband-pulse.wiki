@@ -5,6 +5,8 @@
 - [健康指標與演算法詳解 (繁體中文)](Metrics-and-Algorithms-zh-TW)
 - [Architecture & Self-Hosting (EN)](Architecture-and-Self-Hosting)
 - [系統架構與自架部署指南 (繁體中文)](Architecture-and-Self-Hosting-zh-TW)
+- [Mi Fitness API Reference (EN)](Xiaomi-Mi-Fitness-API-Reference)
+- [小米運動健康 API 與登入協定 (繁體中文)](Xiaomi-Mi-Fitness-API-Reference-zh-TW)
 
 ---
 

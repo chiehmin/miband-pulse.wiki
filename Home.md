@@ -8,6 +8,7 @@ Welcome to the official documentation wiki for **MiBand Pulse** — open-source 
 | --- | --- | --- |
 | **Metrics & Algorithms** | **[Metrics & Algorithms](Metrics-and-Algorithms)** | **[健康指標與演算法詳解](Metrics-and-Algorithms-zh-TW)** |
 | **System Architecture & Self-Hosting** | **[Architecture & Self-Hosting](Architecture-and-Self-Hosting)** | **[系統架構與自架部署指南](Architecture-and-Self-Hosting-zh-TW)** |
+| **Xiaomi Mi Fitness API & Auth Reference** | **[Mi Fitness API Reference](Xiaomi-Mi-Fitness-API-Reference)** | **[小米運動健康 API 與登入協定參考](Xiaomi-Mi-Fitness-API-Reference-zh-TW)** |
 | **iOS Sideloading Guide** | [docs/ios-sideload.md (EN)](https://github.com/chiehmin/miband-pulse/blob/main/docs/ios-sideload.md#english-guide) | [docs/ios-sideload.md (繁體中文)](https://github.com/chiehmin/miband-pulse/blob/main/docs/ios-sideload.md#繁體中文指南) |
 
 ## Core Principles
