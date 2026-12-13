@@ -270,16 +270,25 @@ Uses up to the **5 most recent** qualifying flat outdoor runs and takes their **
 | Cadence | `≥ 115 spm` (when reported by the band; filters mislabeled walks) |
 | Aerobic Effort | `55% ≤ %HRR ≤ 98%` |
 | Active Zone Coverage | `≥ 65%` (when reported) |
+| Flat-Terrain Guard | Excludes hilly/steep sessions when elevation is reported: cumulative climb or descent `> 30 m/km` with `≥ 50 m` total, **or** net one-way grade `|gain − loss| / distance > 2.0%` with `≥ 50 m` (ignores GPS spikes `> distanceM` and keeps legacy runs with missing elevation) |
 
-**Formula — Pure ACSM Running Metabolic Equation:**
+**Formula — ACSM Running Metabolic Equation with Slow-Jogging Economy Adjustment:**
+
+The classic ACSM running equation (`0.200 × v + 3.5`) is formally validated for speeds **`≥ 134 m/min`** (`~8.0 km/h`, `7'30"/km`). Below `134 m/min` (`90–134 m/min`, slow jogging `5.4–8.0 km/h`), recreational runners exhibit higher biomechanical energy cost per meter due to greater vertical oscillation and braking (Hall et al. 2004; Loftin et al. 2010). To avoid systematically underestimating slow joggers without inflating standard/fast runners, MiBand Pulse applies a continuous, strictly monotonic linear ramp below `134 m/min` (`0.200` at `134 m/min` up to `0.220` at `90 m/min`, i.e., up to `+10%`):
 
 ```math
-\mathrm{VO}_{2,\mathrm{pace}} = 0.2 \times v_{\mathrm{m/min}} + 3.5
+c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.020 \times \dfrac{134 - \max(90, v)}{134 - 90} & \text{if } 90 \le v < 134\;\mathrm{m/min} \end{cases}
+```
+
+```math
+\mathrm{VO}_{2,\mathrm{pace}} = c(v) \times v_{\mathrm{m/min}} + 3.5
 ```
 
 ```math
 \mathrm{VO}_2\max_{\mathrm{run}} = \mathrm{clamp}\left(3.5 + \frac{\mathrm{VO}_{2,\mathrm{pace}} - 3.5}{\%\mathrm{HRR}},\; 20,\; 78\right)
 ```
+
+> **Tip on `HRmax`:** Age-based `HRmax` (`208 − 0.7 × age`) has an individual SD of ~`±10–12 bpm`. Setting your true observed **Custom Max HR** in **Settings** improves `%HRR` and VO₂ max accuracy.
 
 #### Priority 2 — Flat Outdoor Brisk Walking (`walking_calibrated`)
 Used automatically when **no** qualifying outdoor runs exist in the past 60 days. Takes the **median** of up to the 5 most recent qualifying brisk walks.
@@ -291,6 +300,7 @@ Used automatically when **no** qualifying outdoor runs exist in the past 60 days
 | Speed | `83–125 m/min` (`5.0–7.5 km/h` brisk flat walk) |
 | Aerobic Effort | `30% ≤ %HRR ≤ 85%` |
 | Active Zone Coverage | `≥ 35%` (when reported) |
+| Flat-Terrain Guard | Excludes hilly walks when elevation is reported (`> 25 m/km` with `≥ 40 m` total, or `> 2.0%` net grade with `≥ 40 m`) |
 | Profile Prerequisites | Adult age **`≥ 18`** and explicitly configured body weight (**`30–250 kg`** in Settings — never fabricated) |
 
 **Formula — Kline et al. (1987) Rockport 1-Mile Walk Test:**
