@@ -252,6 +252,7 @@ Combines today's Recovery Zone with Training Load guardrails:
 | Red (`1–33`) | `0–25%` | `0.0–5.3` |
 | Calibrating / Pending | `35–55%` | `7.4–11.6` |
 
+- **Health Monitor Alert Cap:** When [Health Monitor (Body Anomaly Radar)](#8-health-monitor-body-anomaly-radar) returns `recommendRest: true` (`status === 'alert'`) and Recovery is not `pending`, the daily target band is unconditionally overridden to **`0–25%` (`0.0–5.3`)** with `loadAdjustment: 'capped'` and `adviceCode: 'health_alert_rest'`.
 - **Overreaching Cap:** If `trainingLoad.status === 'overreaching'` and Recovery is not Red, both band bounds are reduced by `-10%` (`loadAdjustment: 'capped'`).
 - **Undertraining Boost:** If `trainingLoad.status === 'undertraining'` and Recovery is Green, `loadAdjustment: 'boost'` nudges an aerobic session.
 
@@ -400,6 +401,52 @@ Estimates active burn above resting metabolism whenever body weight and HR sampl
 - **Step Goal:** Defaults to `8,000` steps/day and can be customized per user in Settings.
 - **Overlapping Workout Deduplication:** Parallel workout streams synced from multiple Xiaomi endpoints/devices with significant time overlap are deduplicated before aggregating calories, duration, and VO₂ max.
 - **Daily & Workout SpO₂:** Today's card displays the mean of overnight sleep-window SpO₂ readings (falling back to all readings on that date if no overnight window exists), while Recovery's low-SpO₂ penalty strictly evaluates the overnight primary-sleep median with `≥ 3` samples. Each workout summary aggregates SpO₂ readings overlapping `[startTime − 30 min, endTime + 30 min]` (`spo2Avg`, `spo2Min`, `spo2Max`) via single-query range fetch and binary search.
+
+---
+
+## 8. Health Monitor (Body Anomaly Radar)
+
+**Source:** `packages/core/src/analytics/healthMonitor.ts`, `packages/core/src/analytics/travel.ts`, `packages/core/src/analytics/trainingLoad.ts`
+
+Early autonomic stress, overtraining, and acute illness often shift overnight physiological vitals **1–2 days before** subjective symptoms appear. `calculateHealthMonitor` screens up to **4 overnight vital signals** against your rolling **60-day MAD-Winsorized personal baselines** (shared with Recovery's `computeStats`) and escalates cleanly across four states: `calibrating`, `normal`, `watch`, and `alert`.
+
+### Calibration & Outlier Hygiene
+- **First-Week Guard (`MIN_BASELINE_DAYS = 7`):** Baseline-relative Z-score signals (`rhr` and `hrv`) require at least **7 valid prior nights** before they can fire, preventing false alarms during initial onboarding.
+- **MAD Winsorization (`computeStats`):** Whenever a 60-day baseline has `≥ 7` nights, values outside `median ± 3 × max(0.5 × minStd, 1.4826 × MAD)` are Winsorized before computing `μ` and `s = max(minStd, SD_(n-1))`, ensuring a single fever night or loose-strap artifact cannot inflate your variance for the next two months.
+- **Overnight SpO₂ Median:** Requires `≥ 3` valid readings inside the primary overnight sleep window to reject single-sample motion noise.
+
+### Four Overnight Signal Thresholds
+
+| Signal (`key`) | Valid Range | Baseline (`minStd`) | `elevated` | `alert` |
+| --- | --- | --- | --- | --- |
+| **Resting HR (`rhr`)** | `30–130 bpm` | `≥ 7d` (`2.5 bpm`) | `z ≥ +1.5` **AND** `Δ ≥ +3.0 bpm` | `z ≥ +2.0` **AND** `Δ ≥ +4.0 bpm` |
+| **Overnight `ln(HRV)` (`hrv`)** | `5–300 ms` | `≥ 7d` (`0.12` log-space) | `z ≤ −1.0` | `z ≤ −1.5` |
+| **Overnight SpO₂ Median (`spo2`)** | `70–100%` (`≥ 3` samples) | Optional `≥ 7d` (`0.8%`) | `< 95%` | `< 94%` **OR** (`≤ μ − 2.5` **AND** `< 95.5%`) |
+| **Respiratory Rate (`breath_rate`)** | `6–40 br/min` *(if reported)* | Optional `≥ 7d` (`1.0 br/min`) | `≥ 20` **OR** (`z ≥ +1.5` **AND** `Δ ≥ +1.5`) | `≥ 21` **OR** (`z ≥ +2.0` **AND** `Δ ≥ +2.0`) |
+
+> HRV `delta` is reported as percentage change relative to the **geometric baseline mean** `exp(μ_lnHRV)` so the displayed `+` / `−` sign always agrees with `z_lnHRV`.
+
+### Overall Status Escalation & Reason Codes
+
+Let `flagged` denote signals with severity `elevated` or `alert`, and `alertSignals` denote signals with severity `alert`.
+
+- **`alert` ("Rest Advised", `recommendRest: true`)** — triggered when **any** of the following hold:
+  1. Both `rhr` and `hrv` are `alert` (`rhrAlert && hrvAlert`),
+  2. `spo2` is `alert`,
+  3. At least `2` signals are `alert` (`alertSignals.length ≥ 2`), or
+  4. `z_RHR ≥ +2.5` **AND** `flagged.length ≥ 2`.
+- **`watch` ("Watch Closely")** — when not `alert`, triggered when:
+  - **Normal mode (`jetLagProtection = false`):** `(rhrFlagged && hrvFlagged)` **OR** `rhrAlert` **OR** `breathAlert` **OR** `z_lnHRV ≤ −2.0`.
+  - **Cross-Timezone Jet-Lag Protection (`jetLagProtection = true`):** Active during circadian adaptation after crossing `≥ 3 hours` of timezone offset (`travel.ts`). Suppresses marginal RHR/HRV-only `watch` alerts while retaining all `alert` triggers and strong `watch` signals (`breathAlert`, `z_RHR ≥ +2.5 ∧ Δ ≥ +6.0 bpm`, `z_lnHRV ≤ −2.5`, or one of RHR/HRV at `alert` while the other is `flagged`).
+- **`normal`:** At least one signal was evaluated and neither `alert` nor `watch` fired.
+- **`calibrating`:** No signal could be evaluated yet (e.g., fewer than 7 baseline nights and no overnight SpO₂ / respiratory rate).
+
+Emitted `reasonCodes` (only when `status` is `watch` or `alert`):
+- `rhr_hrv_strain` (when both RHR and HRV are flagged), otherwise individual `rhr_spike` / `hrv_drop`; plus `low_spo2` and `breath_rate_elevated`.
+
+### Target Strain Integration & Disclaimer
+- When `recommendRest === true` (i.e., `status === 'alert'`) and Recovery is not `pending`, [`calculateTargetStrain`](#daily-target-strain-guidance) overrides today's recommended strain band to **`0–25%` (`0.0–5.3`)** with `loadAdjustment: 'capped'` and `adviceCode: 'health_alert_rest'`.
+- **Non-Medical Disclaimer:** Health Monitor is a wellness trend radar, **not** a medical diagnostic device. Always consult a qualified clinician if you feel persistently unwell.
 
 ---
 

@@ -19,6 +19,7 @@
 - [5. VO₂ max & Fitness Age](Metrics-and-Algorithms#5-cardio-fitness-est-vo-max--fitness-age)
 - [6. Daily Calorie Burn](Metrics-and-Algorithms#6-daily-calorie-burn-active-kcal--bmr)
 - [7. Steps, SpO₂ & Workouts](Metrics-and-Algorithms#7-steps-spo-and-workout-summaries)
+- [8. Health Monitor (Anomaly Radar)](Metrics-and-Algorithms#8-health-monitor-body-anomaly-radar)
 
 ### 快速跳轉 (繁體中文)
 - [0. 共用參數與資料清洗](Metrics-and-Algorithms-zh-TW#0-共用參數60-天基準與資料清洗)
@@ -29,6 +30,7 @@
 - [5. VO₂ max 與體能年齡](Metrics-and-Algorithms-zh-TW#5-心肺適能推估-vo-max-與體能年齡)
 - [6. 每日熱量消耗](Metrics-and-Algorithms-zh-TW#6-每日熱量消耗活動消耗與基礎代謝-bmr)
 - [7. 步數、血氧與運動明細](Metrics-and-Algorithms-zh-TW#7-步數血氧與運動明細摘要)
+- [8. 身體異常雷達（Health Monitor）](Metrics-and-Algorithms-zh-TW#8-身體異常雷達health-monitor)
 
 ---
 

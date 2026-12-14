@@ -252,6 +252,7 @@ S_{\mathrm{cont}} = \max\left(0,\; \mathrm{clamp}\left(\frac{\mathrm{Efficiency}
 | 紅燈（`1–33`） | `0–25%` | `0.0–5.3` |
 | 校正中／等待睡眠 | `35–55%` | `7.4–11.6` |
 
+- **身體異常雷達強制減量護欄**：當[身體異常雷達（Health Monitor）](#8-身體異常雷達health-monitor)判定 `recommendRest: true`（`status === 'alert'`）且非 `pending` 狀態時，今日建議負荷區間將強制覆寫為 **`0–25%`（`0.0–5.3`）**，標記 `loadAdjustment: 'capped'` 並顯示 `health_alert_rest` 優先休息建議。
 - **過度負荷降速護欄**：若 `overreaching` 且非紅燈，建議區間上下限同步調降 `-10%`（`capped`）。
 - **負荷偏低提醒**：若 `undertraining` 且為綠燈，標記 `boost` 鼓勵安排有氧運動。
 
@@ -400,6 +401,52 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 - **每日步數目標**：預設 `8,000` 步，可在設定頁自由調整。
 - **重疊運動去重**：若小米雲端同時同步多來源且時間顯著重疊的重複運動紀錄，系統會先去重再計算熱量、時長與 VO₂ max。
 - **血氧 SpO₂**：今日卡片優先計算夜間主睡眠視窗內的血氧均值（若無主睡眠則退回全日均值），而恢復度低血氧扣分則嚴格採用主睡眠 `≥ 3` 筆讀數的中位數；運動明細透過單次區間查詢＋二分搜尋自動彙整與該次運動時間前後 `±30 分鐘` 重疊的血氧讀數（平均、最低、最高）。
+
+---
+
+## 8. 身體異常雷達（Health Monitor）
+
+**程式碼：** `packages/core/src/analytics/healthMonitor.ts`、`packages/core/src/analytics/travel.ts`、`packages/core/src/analytics/trainingLoad.ts`
+
+過度疲勞、免疫系統壓力或發燒感冒初期，往往會比自覺症狀**提早 1–2 天**反映在夜間生理數據上。`calculateHealthMonitor` 每天以滾動 **60 天 MAD 抗離群值個人基準線**（與恢復度共用 `computeStats`）同步掃描最多 **4 項夜間生理訊號**，並清楚分級為 `calibrating`（校準中）、`normal`（正常）、`watch`（留意身體變化）與 `alert`（建議減量休息）。
+
+### 校準期與抗雜訊機制
+- **首週防誤報保護（`MIN_BASELINE_DAYS = 7`）**：依個人基準計算 Z-score 的訊號（`rhr`、`hrv`）至少需累積 **7 晚有效歷史紀錄** 才會啟用，避免剛配戴第一週因樣本過少誤報。
+- **MAD Winsorization 抗離群值（`computeStats`）**：當 60 天基準達 `≥ 7` 晚時，會先將超出 `median ± 3 × max(0.5 × minStd, 1.4826 × MAD)` 的極端夜截尾再計算 `μ` 與 `s = max(minStd, SD_(n-1))`，確保單晚發燒或手環鬆脫不會拉寬未來兩個月的標準差而掩蓋真正的異常。
+- **夜間血氧中位數**：嚴格要求主睡眠視窗內具備 `≥ 3` 筆有效讀數並取中位數，過濾單筆翻身或配戴鬆動造成的誤判。
+
+### 四項夜間生理訊號門檻
+
+| 訊號（`key`） | 有效範圍 | 個人基準（`minStd`） | `elevated`（偏離） | `alert`（警示） |
+| --- | --- | --- | --- | --- |
+| **靜息心率（`rhr`）** | `30–130 bpm` | `≥ 7 天`（`2.5 bpm`） | `z ≥ +1.5` **且** `Δ ≥ +3.0 bpm` | `z ≥ +2.0` **且** `Δ ≥ +4.0 bpm` |
+| **夜間 `ln(HRV)`（`hrv`）** | `5–300 ms` | `≥ 7 天`（`0.12`，對數空間） | `z ≤ −1.0` | `z ≤ −1.5` |
+| **夜間血氧中位數（`spo2`）** | `70–100%`（`≥ 3` 筆） | 選配 `≥ 7 天`（`0.8%`） | `< 95%` | `< 94%` **或**（`≤ μ − 2.5` **且** `< 95.5%`） |
+| **夜間呼吸頻率（`breath_rate`）** | `6–40 次/分` *（視裝置提供）* | 選配 `≥ 7 天`（`1.0 次/分`） | `≥ 20` **或**（`z ≥ +1.5` **且** `Δ ≥ +1.5`） | `≥ 21` **或**（`z ≥ +2.0` **且** `Δ ≥ +2.0`） |
+
+> 夜間 HRV 的變化百分比 `delta` 係相對**幾何基準均值** `exp(μ_lnHRV)` 計算，確保畫面上的 `+` / `−` 號永遠與 `z_lnHRV` 方向一致。
+
+### 整體狀態升級規則與原因代碼
+
+令 `flagged` 代表狀態為 `elevated` 或 `alert` 的訊號、`alertSignals` 代表狀態為 `alert` 的訊號：
+
+- **`alert`（「建議減量休息」，`recommendRest: true`）** — 符合下列**任一**條件即觸發：
+  1. `rhr` 與 `hrv` 同時為 `alert`（`rhrAlert && hrvAlert`）；
+  2. `spo2` 為 `alert`；
+  3. 至少 `2` 項訊號為 `alert`（`alertSignals.length ≥ 2`）；或
+  4. `z_RHR ≥ +2.5` **且** `flagged.length ≥ 2`。
+- **`watch`（「留意身體變化」）** — 未達 `alert` 時，依是否處於跨時區飛行適應期判定：
+  - **一般模式（`jetLagProtection = false`）**：`(rhrFlagged && hrvFlagged)` **或** `rhrAlert` **或** `breathAlert` **或** `z_lnHRV ≤ −2.0`。
+  - **跨時區飛行保護（`jetLagProtection = true`）**：於偵測到跨越 `≥ 3 小時` 時區後的生理適應期間自動啟用（`travel.ts`），會過濾僅由 RHR／HRV 輕微波動引發的邊界 `watch` 雜訊，同時完整保留所有 `alert` 以及較強的 `watch` 條件（`breathAlert`、`z_RHR ≥ +2.5 ∧ Δ ≥ +6.0 bpm`、`z_lnHRV ≤ −2.5`，或 RHR／HRV 其中一項達 `alert` 且另一項達 `flagged`）。
+- **`normal`（正常）**：至少有 1 項訊號完成評估，且未觸發 `alert` 或 `watch`。
+- **`calibrating`（校準中）**：尚無任何訊號可評估（例如累積未滿 7 晚基準且無夜間血氧／呼吸頻率）。
+
+觸發 `watch` 或 `alert` 時產生的 `reasonCodes`：
+- 若 RHR 與 HRV 同時偏離則合併輸出 `rhr_hrv_strain`，否則個別輸出 `rhr_spike` / `hrv_drop`；並視情況附上 `low_spo2` 與 `breath_rate_elevated`。
+
+### 每日建議負荷連動與免責聲明
+- 一旦判定 `recommendRest === true`（即 `status === 'alert'`）且非 `pending` 狀態，[每日目標負荷建議](#每日目標負荷建議target-strain)會自動將今日目標負荷鎖定為 **`0–25%`（`0.0–5.3`）**，標記 `loadAdjustment: 'capped'` 與 `adviceCode: 'health_alert_rest'`。
+- **非醫療免責聲明**：身體異常雷達僅供日常健康趨勢與訓練減量參考，**並非醫療診斷工具**；若持續感到身體不適，請務必諮詢專業醫師。
 
 ---
 
