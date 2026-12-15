@@ -1,6 +1,6 @@
 # MiBand Pulse Wiki
 
-Welcome to the official documentation wiki for **MiBand Pulse** — open-source Recovery, Health Monitor (Body Anomaly Radar), Strain, Sleep, Training Load, Calorie Burn, and Cardio Fitness analytics built on top of Xiaomi Mi Band / Mi Fitness data.
+Welcome to the official documentation wiki for **MiBand Pulse** — open-source Recovery, Health Monitor (Body Anomaly Radar), Strain, Sleep, Autonomic Daytime Stress, Training Load, Calorie Burn, and Cardio Fitness analytics built on top of Xiaomi Mi Band / Mi Fitness data.
 
 ## Documentation Pages
 

@@ -35,6 +35,9 @@ MiBand Pulse 的每一項健康指標皆在 `@miband-pulse/core`（`packages/cor
 - **分段夜眠合併（`groupSleepEpisodes`）**：相鄰睡眠紀錄間隔 ≤ 3 小時會視為同一段連續睡眠（例如半夜醒來 30 分鐘後繼續睡），避免把其中一段誤判成午睡。
 - **主睡眠 vs. 午睡**：僅取當日最長且總長 ≥ 180 分鐘（3 小時）的單一區段作為夜間主睡眠；同日其餘較短或次要區段皆以白天午睡權重（`35%`）計入。
 
+### 跨時區事件歸屬（`tzOffsetMin`）
+每筆睡眠紀錄、運動紀錄與時間序列資料皆保留小米端錄製當下的本地 UTC 偏移量（`tzOffsetMin`）。歷史醒來日期、入睡／起床時間、作息規律性與運動紀錄一律以**事件發生地的當地時間**歸屬與顯示，避免跨時區飛行後回看紀錄時發生跨日錯位或時鐘偏移。
+
 ---
 
 ## 1. 恢復度 Recovery Score（0–100）
@@ -168,12 +171,14 @@ t = \min\left(1,\; \frac{\%\mathrm{HRR} - 0.25}{0.25}\right), \qquad w = 0.12 + 
 ```
 
 ### 夜間睡眠與白天午睡規則
-- **僅有午睡的日子**（無 ≥ 3 小時主睡眠）維持 `score: null`，避免短短小睡造成恢復度誤判紅燈；午睡以 `35%` 折抵睡眠債。
+- **僅有午睡的日子**（無 ≥ 3 小時主睡眠）維持 `score: null`，避免短短小睡造成恢復度誤判紅燈；午睡以 `35%` 折抵睡眠債，並於睡眠卡片切換為專屬「僅有日間小睡」檢視。
 - 有主睡眠時，白天午睡以 **`35%` 有效權重**計入有效總睡眠：
 
 ```math
 \mathrm{EffectiveDuration} = \mathrm{OvernightMin} + \mathrm{round}(0.35 \times \mathrm{NapMin})
 ```
+
+- **當地入睡／起床區間與午睡清單**：`calculateSleepAnalysis` 會同步輸出 `bedtimeTs`、`wakeTimeTs`、`tzOffsetMin`、`primaryDurationMin`、`napMin`、`napCreditMin` 與依時間排序的 `naps[]`（`SleepNapSummary`）。卡片上的入睡／起床時間（`HH:MM → HH:MM`）與各段午睡起訖皆嚴格依錄製當晚的 `tzOffsetMin` 顯示當地時鐘時間，跨時區旅行不會跑偏，同時維持夜間四階段比例僅由主睡眠計算。
 
 ### 睡眠分數公式（三項加權＋時長上限錨定）
 令達成率 `r = min(1, EffectiveDuration / max(180, SleepNeed))`：
@@ -444,9 +449,100 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 觸發 `watch` 或 `alert` 時產生的 `reasonCodes`：
 - 若 RHR 與 HRV 同時偏離則合併輸出 `rhr_hrv_strain`，否則個別輸出 `rhr_spike` / `hrv_drop`；並視情況附上 `low_spo2` 與 `breath_rate_elevated`。
 
+### 跨時區飛行偵測與晝夜節律適應視窗（`travel.ts`）
+`calculateTravelStatus` 持續追蹤每日錄製的 UTC 偏移量（`tzOffsetMin`），自動識別真正的跨時區長途飛行，同時免疫 1 小時日光節約時間切換、1–2 小時鄰近區域飛行（如台北↔東京）、單日轉機停留與單日韌體時區異常：
+- **跨國際換日線最短相位差（`circularTzShiftMin`）**：於 24 小時環形時鐘上取最短有號位移 `(-720, +720]` 分鐘（例如台北 `UTC+8` → 洛杉磯 `UTC-8` 正確解析為向東 `+8h` 而非 `−16h`）。需相對**已建立之出發地基準時區**（前 30 天內至少 `≥ 2` 天，容許 `≤ 60 分鐘` 夏令時間差）偏移 **`≥ 3 小時`**，且最新資料距目標日不超過 `2 天`。
+- **分方向適應天數（`2–7 天`）**：人體生理時鐘向東飛行（相位提前）較向西飛行（相位延後）更難適應（Eastman & Burgess 2009）：
+
+```math
+D_{\mathrm{adapt}} = \begin{cases} \mathrm{clamp}\left(\left\lceil \dfrac{|\Delta h|}{1.2} \right\rceil,\; 2,\; 7\right), & \text{向東飛行 } (\Delta h > 0) \\[10pt] \mathrm{clamp}\left(\left\lceil \dfrac{|\Delta h|}{1.5} \right\rceil,\; 2,\; 7\right), & \text{向西飛行 } (\Delta h < 0) \end{cases}
+```
+
+只要落在 `0 ≤ daysSinceArrival < D_adapt` 期間，身體異常雷達就會自動啟用 `jetLagProtection` 並於畫面顯示剩餘適應天數。
+
 ### 每日建議負荷連動與免責聲明
 - 一旦判定 `recommendRest === true`（即 `status === 'alert'`）且非 `pending` 狀態，[每日目標負荷建議](#每日目標負荷建議target-strain)會自動將今日目標負荷鎖定為 **`0–25%`（`0.0–5.3`）**，標記 `loadAdjustment: 'capped'` 與 `adviceCode: 'health_alert_rest'`。
 - **非醫療免責聲明**：身體異常雷達僅供日常健康趨勢與訓練減量參考，**並非醫療診斷工具**；若持續感到身體不適，請務必諮詢專業醫師。
+
+---
+
+## 9. 全天壓力與自研心率壓力模型（1–100）
+
+**程式碼：** `packages/core/src/analytics/stress.ts`、`packages/core/src/analytics/dailyOverview.ts`、`packages/core/src/analytics/trends.ts`
+
+小米原生的全天 PPG／HRV 壓力演算法常將多數清醒時段壓縮在「放鬆」低檔區間（約 `20–40`），難以分辨高張力工作日與放鬆休息日的晝夜變化。參考 **Whoop Stress Monitor** 的非運動自主神經心率原理，MiBand Pulse 預設採用自研的 **自主神經心率壓力引擎（`stressSource: 'autonomic'`）**，同時於 **設定 → 個人資料與每日目標** 保留一鍵切回小米手環原生壓力（`'device'`）的選項。`Today` 與 `Trends` 共用同一支 `resolveDailyStress` 管線，確保雙頁數值 100% 一致。
+
+### 步驟一：個人基準、非運動排除視窗與自適應分桶（`deriveAutonomicStressSamples`）
+- **前置條件**：需具備有效個人靜息心率基準 `RHR_base ∈ [30, 120] bpm`（優先採 60 天個人 RHR 基準均值，無則退回當日 RHR）、心率儲備 `HRR = HRmax − RHR_base ≥ 40 bpm`，以及至少 `≥ 3` 筆有效清醒心率（`30–230 bpm`）。
+- **清醒平靜參考錨點（`CalmRef`）**：以略高於睡眠靜息心率的清醒靜坐心率為基準：
+
+```math
+\mathrm{CalmRef} = \mathrm{RHR}_{\mathrm{base}} + 0.08 \times \mathrm{HRR}
+```
+
+- **嚴格睡眠與運動排除機制**（防止運動心率或半夜醒來被誤判成白天壓力）：
+  1. **完整睡眠包絡排除**：直接排除主睡眠與白天午睡的完整起訖包絡區間（`extractSleepEnvelopeIntervalsForDate`），避免凌晨短暫清醒滲漏進全天壓力曲線。
+  2. **已記錄運動 ＋ 跨午夜 EPOC 恢復緩衝**：排除昨日與今日所有已記錄運動的 `[startTime − 2 分鐘, endTime + 45 分鐘]`，避免運動後過量耗氧（EPOC）心率偏高造成誤報。
+  3. **未開運動模式之高強度活動與冷卻保護**：若該小時步數 `≥ 3,000 步/小時`，或區段內 `max(HR) ≥ RHR_base + 0.50 × HRR` 且同時滿足 `hourlySteps ≥ 1,000` 或 `median(HR) ≥ RHR_base + 0.50 × HRR`，則自動排除該區段；若 `max(HR) ≥ RHR_base + 0.60 × HRR`（中高強度未紀錄運動），會再額外排除其後 **15 分鐘冷卻期**。
+- **依手環心率採樣頻率自適應分桶**：系統自動偵測當日清醒心率間隔中位數 `Δt_med`：
+
+| 偵測到的清醒心率採樣間隔（`Δt_med`） | 時間桶寬度（`binMin`） | 每桶最少樣本數 |
+| --- | --- | --- |
+| `≤ 3 分鐘`（1 分鐘連續監測） | **`15 分鐘`** | `3` |
+| `3–12 分鐘`（5–10 分鐘週期監測） | **`30 分鐘`** | `2` |
+| `> 12 分鐘`（30 分鐘稀疏監測） | **`60 分鐘`** | `2` |
+
+### 步驟二：第 25 百分位下界心率（`p25`）、步數爬升補償與連續平滑
+每個有效清醒時間桶皆以 **第 25 百分位下界心率（`HR_p25`）** 取代平均值，因此短暫起身、爬一層樓梯或單點光學雜訊不會製造假壓力尖峰，而**持續性的交感神經緊繃**則會穩定抬升整段下界心率。
+
+1. **連續每小時步行心率補償**：針對超過 `250 步/小時` 的日常輕度走動扣除預期心率抬升（上限 `12 bpm`）：
+
+```math
+\mathrm{WalkLift}_{\mathrm{bpm}} = \begin{cases} 0, & \mathrm{steps/hr} \le 250 \\ \min\left(12,\; \dfrac{\mathrm{steps/hr} - 250}{1000} \times 4.5\right), & \mathrm{steps/hr} > 250 \end{cases}
+```
+
+2. **心率儲備正規化壓力分數（`1–100`）**：
+
+```math
+\mathrm{Score}_{\mathrm{raw}} = \mathrm{clamp}\left(20 + \frac{(\mathrm{HR}_{p25} - \mathrm{WalkLift}_{\mathrm{bpm}}) - \mathrm{CalmRef}}{\mathrm{HRR}} \times 300,\; 1,\; 100\right)
+```
+
+| 補償後下界心率抬升幅度（`(HR_p25 − WalkLift − CalmRef) / HRR`） | 原始壓力分數 | 所屬區間 |
+| --- | --- | --- |
+| `0%`（貼合個人清醒平靜基準） | `20` | 放鬆（`1–29`） |
+| `+10% HRR`（日常專注活動） | `50` | 正常（`30–59`） |
+| `+15% HRR`（持續精神／生理緊繃） | `65` | 中等（`60–79`） |
+| `≥ +20% HRR`（顯著交感神經亢奮） | `80–100` | 偏高（`80–100`） |
+
+3. **僅限相鄰桶的三角平滑**：需至少具備 `≥ 2` 個有效區段，並僅對**相鄰時間桶**（間隔 `≤ 2 × binWidth`）套用輕量 `[0.2, 0.6, 0.2]` 三點三角濾波，絕不跨越睡眠、運動或離腕缺口塗抹。
+
+### 步驟三：原生備援、四區間分佈與壓力平衡分數（`resolveDailyStress`、`calculateDailyStress`）
+- **無縫備援**：若 `stressSource === 'autonomic'` 無法產出至少 `2` 個清醒區段（例如未配戴或未開啟連續心率），`resolveDailyStress` 會自動回退使用小米手環原生壓力（`source: 'device'`，排除睡眠並採自適應間隔加權，單點上限 `15 分鐘`、連續斷點 `30 分鐘`）；自研模式則嚴格以固定桶寬（`nominalStepMin`）累計各區間時長。
+- **四大壓力區間**（以最大餘數法進位，確保四項百分比總和精確等於 `100%`）：
+  - **放鬆（`1–29`）** · **正常（`30–59`）** · **中等（`60–79`）** · **偏高（`80–100`）**
+- **壓力恢復平衡分數（`0–100`）**：結合時間加權平均壓力與中高壓時段額外懲罰：
+
+```math
+\mathrm{HighPenalty} = \min\left(20,\; 0.5 \times \%\mathrm{High} + 0.2 \times \%\mathrm{Moderate}\right)
+```
+
+```math
+\mathrm{BalanceScore} = \mathrm{clamp}\left(\mathrm{round}\left(100 - 0.85 \times \mathrm{Stress}_{\mathrm{avg}} - \mathrm{HighPenalty}\right),\; 0,\; 100\right)
+```
+
+  - **`restorative`（恢復主導，`≥ 67`）**：全天以副交感放鬆狀態為主。
+  - **`balanced`（平衡，`40–66`）**：工作張力與放鬆切換均衡。
+  - **`strained`（偏緊繃，`< 40`）**：全天交感負荷偏高，建議晚間提早放慢節奏。
+
+### 步驟四：白天壓力 → 隔日夜間 HRV 關聯分析（`calculateStressHrvCorrelation`）
+在 **趨勢頁（Trends）** 中，系統自動配對相鄰兩日的「第 `d` 天平均壓力」與「第 `d + 1` 天早晨夜間 HRV（`5–300 ms`）」，量化白天張力對隔晚自主神經恢復的實質影響：
+- **統計防呆門檻**：須累積 **`≥ 7` 組連續配對**、較高壓與較平靜組各自 **`≥ 2` 天**，且兩組平均壓力差 **`≥ 6` 分**，避免樣本過少或全期平坦時給出無根據的結論。
+- **自適應切分點**：優先以自然分界 **`45` 分** 切分（`≥ 45` vs `< 45`）；若個人分佈偏單側，自動改採個人壓力中位數切分。
+- **HRV 影響幅度**：
+
+```math
+\mathrm{HRVDiff\%} = \mathrm{round}\left(\frac{\overline{\mathrm{HRV}}_{\text{高壓隔日}} - \overline{\mathrm{HRV}}_{\text{平靜隔日}}}{\overline{\mathrm{HRV}}_{\text{平靜隔日}}} \times 100\right)
+```
 
 ---
 
@@ -466,3 +562,5 @@ c(v) = \begin{cases} 0.200 & \text{if } v \ge 134\;\mathrm{m/min} \\ 0.200 + 0.0
 12. **Ohayon M, Wickwire EM, Hirshkowitz M, et al.** *National Sleep Foundation's sleep quality recommendations: first report.* Sleep Health. 2017;3(1):6–19.
 13. **Ohayon MM, Carskadon MA, Guilleminault C, Vitiello MV.** *Meta-analysis of quantitative sleep parameters from childhood to old age in healthy individuals.* Sleep. 2004;27(7):1255–1273.
 14. **Hall C, Figueroa A, Fernhall B, Kanaley JA.** *Energy expenditure of walking and running: comparison with prediction equations.* Med Sci Sports Exerc. 2004;36(12):2128–2134.
+15. **Eastman CI, Burgess HJ.** *How to travel the world without jet lag.* Sleep Med Clin. 2009;4(2):241–255.
+16. **Shaffer F, Ginsberg JP.** *An overview of heart rate variability metrics and norms.* Front Public Health. 2017;5:258.

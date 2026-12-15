@@ -20,6 +20,7 @@
 - [6. Daily Calorie Burn](Metrics-and-Algorithms#6-daily-calorie-burn-active-kcal--bmr)
 - [7. Steps, SpO₂ & Workouts](Metrics-and-Algorithms#7-steps-spo-and-workout-summaries)
 - [8. Health Monitor (Anomaly Radar)](Metrics-and-Algorithms#8-health-monitor-body-anomaly-radar)
+- [9. Daytime Stress & Autonomic HR Engine](Metrics-and-Algorithms#9-daytime-stress--autonomic-hr-stress-1100)
 
 ### 快速跳轉 (繁體中文)
 - [0. 共用參數與資料清洗](Metrics-and-Algorithms-zh-TW#0-共用參數60-天基準與資料清洗)
@@ -31,6 +32,7 @@
 - [6. 每日熱量消耗](Metrics-and-Algorithms-zh-TW#6-每日熱量消耗活動消耗與基礎代謝-bmr)
 - [7. 步數、血氧與運動明細](Metrics-and-Algorithms-zh-TW#7-步數血氧與運動明細摘要)
 - [8. 身體異常雷達（Health Monitor）](Metrics-and-Algorithms-zh-TW#8-身體異常雷達health-monitor)
+- [9. 全天壓力與自研心率壓力模型](Metrics-and-Algorithms-zh-TW#9-全天壓力與自研心率壓力模型1100)
 
 ---
 

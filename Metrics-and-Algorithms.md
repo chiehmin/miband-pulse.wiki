@@ -35,6 +35,9 @@ For any target date `d`, HRV and RHR baselines are computed strictly over the pr
 - **Episode grouping (`groupSleepEpisodes`):** Consecutive sleep rows separated by ≤ 3 hours are unified into one sleep episode so a split overnight sleep (e.g., `2h 40m` + `30m awake` + `4h 30m`) is scored as one overnight sleep rather than discounting one half as a daytime nap.
 - **Primary Overnight vs. Nap:** Only the single longest episode totaling ≥ 180 min (`3h`) counts as primary overnight sleep; any shorter or secondary episode on the same date receives daytime nap credit (`35%`).
 
+### Timezone-Aware Attribution (`tzOffsetMin`)
+Every stored sleep session, workout, and telemetry bucket retains the recorded local UTC offset (`tzOffsetMin`) from Mi Fitness. Historical wake dates, bedtimes, wake-up times, sleep regularity, and workout summaries are always attributed and displayed in the **local wall-clock timezone where the event occurred**, preventing overnight splits or clock shifts when traveling across time zones.
+
 ---
 
 ## 1. Recovery Score (0–100)
@@ -168,12 +171,14 @@ Starts from your configurable daily sleep target (`baseSleepNeedMin`, default `4
 ```
 
 ### Overnight vs. Nap Rules
-- **Nap-only days** (no episode ≥ 3h) keep `score: null` and `hasOvernight: false` so a short daytime nap never triggers a false Red Recovery; naps reduce sleep debt at `35%` credit.
+- **Nap-only days** (no episode ≥ 3h) keep `score: null` and `hasOvernight: false` so a short daytime nap never triggers a false Red Recovery; naps reduce sleep debt at `35%` credit and render a dedicated daytime-nap summary on the Sleep card.
 - On days with an overnight episode, daytime naps contribute **`35%` effective duration credit**:
 
 ```math
 \mathrm{EffectiveDuration} = \mathrm{OvernightMin} + \mathrm{round}(0.35 \times \mathrm{NapMin})
 ```
+
+- **Local Bedtime / Wake-Up Window & Nap List:** `calculateSleepAnalysis` also exposes `bedtimeTs`, `wakeTimeTs`, `tzOffsetMin`, `primaryDurationMin`, `napMin`, `napCreditMin`, and chronologically sorted `naps[]` (`SleepNapSummary`). Bedtime/wake-up (`HH:MM → HH:MM`) and individual nap intervals always render in the recorded night's `tzOffsetMin` so cross-timezone travel never distorts wall-clock sleep times, while overnight stage proportions remain strictly based on the primary sleep episode.
 
 ### Sleep Score Formula (3 Weighted Components + Duration Cap)
 Let `r = min(1, EffectiveDuration / max(180, SleepNeed))`.
@@ -444,9 +449,100 @@ Let `flagged` denote signals with severity `elevated` or `alert`, and `alertSign
 Emitted `reasonCodes` (only when `status` is `watch` or `alert`):
 - `rhr_hrv_strain` (when both RHR and HRV are flagged), otherwise individual `rhr_spike` / `hrv_drop`; plus `low_spo2` and `breath_rate_elevated`.
 
+### Cross-Timezone Travel & Jet-Lag Adaptation (`travel.ts`)
+`calculateTravelStatus` monitors daily recorded UTC offsets (`tzOffsetMin`) to detect real long-haul flights while ignoring 1-hour DST changes, 1–2 hour regional hops, 1-day layovers, and single-day firmware glitches:
+- **Date-Line-Safe Circular Shift (`circularTzShiftMin`):** Computes the shortest signed circadian shift on a 24-hour clock in `(-720, +720]` minutes (e.g., Taipei `UTC+8` → Los Angeles `UTC-8` resolves to `+8h` eastward rather than `−16h`). Requires **`|shift| ≥ 3 hours`** relative to an **established origin timezone** (`≥ 2` days within the prior 30 days, allowing `≤ 60 min` DST variance) and recent data (`≤ 2` days stale).
+- **Directional Circadian Adaptation Window (`2–7` days):** Because advancing the circadian clock (eastward travel) adapts slower than delaying it (westward travel, Eastman & Burgess 2009):
+
+```math
+D_{\mathrm{adapt}} = \begin{cases} \mathrm{clamp}\left(\left\lceil \dfrac{|\Delta h|}{1.2} \right\rceil,\; 2,\; 7\right), & \text{Eastward } (\Delta h > 0) \\[10pt] \mathrm{clamp}\left(\left\lceil \dfrac{|\Delta h|}{1.5} \right\rceil,\; 2,\; 7\right), & \text{Westward } (\Delta h < 0) \end{cases}
+```
+
+While `0 ≤ daysSinceArrival < D_adapt`, `jetLagProtection` activates automatically on Health Monitor and displays remaining adaptation days.
+
 ### Target Strain Integration & Disclaimer
 - When `recommendRest === true` (i.e., `status === 'alert'`) and Recovery is not `pending`, [`calculateTargetStrain`](#daily-target-strain-guidance) overrides today's recommended strain band to **`0–25%` (`0.0–5.3`)** with `loadAdjustment: 'capped'` and `adviceCode: 'health_alert_rest'`.
 - **Non-Medical Disclaimer:** Health Monitor is a wellness trend radar, **not** a medical diagnostic device. Always consult a qualified clinician if you feel persistently unwell.
+
+---
+
+## 9. Daytime Stress & Autonomic HR Stress (1–100)
+
+**Source:** `packages/core/src/analytics/stress.ts`, `packages/core/src/analytics/dailyOverview.ts`, `packages/core/src/analytics/trends.ts`
+
+Xiaomi's built-in daytime PPG/HRV stress metric frequently compresses most waking hours into a flat "relaxed" band (`~20–40`) with minimal diurnal sensitivity. Inspired by the **Whoop Stress Monitor**, MiBand Pulse defaults to its own **Autonomic HR Stress Engine** (`stressSource: 'autonomic'`), while keeping a one-click setting in **Settings → Profile & Daily Goals** to switch back to Xiaomi native device stress (`'device'`). Both `Today` and `Trends` invoke the exact same `resolveDailyStress` pipeline for 100% parity.
+
+### Step 1 — Personal Baseline, Non-Exercise Exclusions & Adaptive Binning (`deriveAutonomicStressSamples`)
+- **Prerequisites:** Valid personal resting HR anchor `RHR_base ∈ [30, 120] bpm` (60-day personal RHR baseline mean, falling back to today's RHR), heart rate reserve `HRR = HRmax − RHR_base ≥ 40 bpm`, and `≥ 3` awake HR samples (`30–230 bpm`).
+- **Awake Calm Anchor:** Models normal seated waking baseline slightly above overnight resting HR:
+
+```math
+\mathrm{CalmRef} = \mathrm{RHR}_{\mathrm{base}} + 0.08 \times \mathrm{HRR}
+```
+
+- **Strict Sleep & Exercise Exclusion Windows** (preventing workouts or overnight awakenings from appearing as daytime stress):
+  1. **Full Sleep Envelopes:** Excludes the complete start-to-end envelope of primary overnight sleep and daytime naps (`extractSleepEnvelopeIntervalsForDate`), ensuring brief 3 AM awakenings never leak into daytime curves.
+  2. **Logged Workouts + Cross-Midnight EPOC Buffer:** Excludes `[startTime − 2 min, endTime + 45 min]` across both yesterday's and today's logged workouts so post-exercise oxygen consumption (EPOC) never creates false post-workout stress spikes.
+  3. **Unlogged Exercise & Cooldown Filter:** Discards any bin whose local-hour step count is `≥ 3,000 steps/hr`, **or** where `max(HR) ≥ RHR_base + 0.50 × HRR` combined with either `hourlySteps ≥ 1,000` or `median(HR) ≥ RHR_base + 0.50 × HRR`. When `max(HR) ≥ RHR_base + 0.60 × HRR` (vigorous unlogged exertion), an additional **15-minute cooldown** is excluded after the bin.
+- **Cadence-Adaptive Binning:** Automatically detects the wearable's median awake HR sampling cadence `Δt_med`:
+
+| Detected Awake HR Cadence (`Δt_med`) | Bin Width (`binMin`) | Min Samples / Bin |
+| --- | --- | --- |
+| `≤ 3 min` (1-min continuous monitoring) | **`15 min`** | `3` |
+| `3–12 min` (5–10 min periodic monitoring) | **`30 min`** | `2` |
+| `> 12 min` (sparse 30-min monitoring) | **`60 min`** | `2` |
+
+### Step 2 — 25th-Percentile Floor HR (`p25`), Walking-Lift Compensation & Smoothing
+Inside each qualifying awake bin, MiBand Pulse evaluates the **25th-percentile floor heart rate (`HR_p25`)** instead of the bin mean so standing up, climbing a flight of stairs, or brief optical motion spikes do not fabricate stress peaks, while **sustained sympathetic arousal** still lifts the entire floor cleanly.
+
+1. **Continuous Hourly Step-Lift Compensation:** Subtracts expected cardiovascular drift from everyday light walking above `250 steps/hr` (capped at `12 bpm`):
+
+```math
+\mathrm{WalkLift}_{\mathrm{bpm}} = \begin{cases} 0, & \mathrm{steps/hr} \le 250 \\ \min\left(12,\; \dfrac{\mathrm{steps/hr} - 250}{1000} \times 4.5\right), & \mathrm{steps/hr} > 250 \end{cases}
+```
+
+2. **HRR-Normalized Stress Score (`1–100`):**
+
+```math
+\mathrm{Score}_{\mathrm{raw}} = \mathrm{clamp}\left(20 + \frac{(\mathrm{HR}_{p25} - \mathrm{WalkLift}_{\mathrm{bpm}}) - \mathrm{CalmRef}}{\mathrm{HRR}} \times 300,\; 1,\; 100\right)
+```
+
+| Adjusted Floor HR Elevation (`(HR_p25 − WalkLift − CalmRef) / HRR`) | Raw Stress Score | Zone |
+| --- | --- | --- |
+| `0%` (right at calm seated anchor) | `20` | Relaxed (`1–29`) |
+| `+10% HRR` (light everyday focus) | `50` | Normal (`30–59`) |
+| `+15% HRR` (sustained cognitive / physiological tension) | `65` | Moderate (`60–79`) |
+| `≥ +20% HRR` (strong sympathetic activation) | `80–100` | High (`80–100`) |
+
+3. **Contiguous Triangular Smoothing:** Requires `≥ 2` scored bins and applies a light 3-point triangular filter `[0.2, 0.6, 0.2]` **strictly across adjacent bins** (`gap ≤ 2 × binWidth`), never smearing across sleep, workouts, or off-wrist gaps.
+
+### Step 3 — Native Fallback, Zone Distribution & Stress Balance (`resolveDailyStress`, `calculateDailyStress`)
+- **Graceful Fallback:** When `stressSource === 'autonomic'` yields `< 2` valid awake bins (e.g., band not worn or continuous HR disabled), `resolveDailyStress` transparently falls back to Xiaomi native device stress (`source: 'device'`, sleep-excluded with adaptive gap weighting capped at `15 min`, contiguous gap limit `30 min`). Autonomic bins integrate at their exact fixed width (`nominalStepMin`).
+- **Four Stress Zones** (percentages rounded via largest-remainder method so totals always sum to `100%`):
+  - **Relaxed (`1–29`)** · **Normal (`30–59`)** · **Moderate (`60–79`)** · **High (`80–100`)**
+- **Autonomic Balance Score (`0–100`):** Combines time-weighted average stress with an extra penalty for prolonged moderate/high bouts:
+
+```math
+\mathrm{HighPenalty} = \min\left(20,\; 0.5 \times \%\mathrm{High} + 0.2 \times \%\mathrm{Moderate}\right)
+```
+
+```math
+\mathrm{BalanceScore} = \mathrm{clamp}\left(\mathrm{round}\left(100 - 0.85 \times \mathrm{Stress}_{\mathrm{avg}} - \mathrm{HighPenalty}\right),\; 0,\; 100\right)
+```
+
+  - **`restorative` (`≥ 67`):** Calm, predominantly parasympathetic daytime profile.
+  - **`balanced` (`40–66`):** Normal mix of focused load and restorative recovery.
+  - **`strained` (`< 40`):** Sustained daytime sympathetic load; prioritize evening wind-down.
+
+### Step 4 — Daytime Stress → Next-Morning HRV Correlation (`calculateStressHrvCorrelation`)
+On the **Trends** page, MiBand Pulse pairs each day `d`'s daytime stress average with day `d + 1`'s overnight HRV (`5–300 ms`) to quantify how daytime tension affects overnight recovery:
+- **Statistical Guardrails:** Requires **`≥ 7` valid consecutive pairs**, **`≥ 2` days** in both higher-stress and calmer buckets, and **`≥ 6` points** of mean stress contrast between buckets so sparse or flat distributions never output noisy insights.
+- **Adaptive Split:** Prefers a natural **`45`-point** split (`≥ 45` vs `< 45`), automatically falling back to the user's personal median stress when most days fall on one side.
+- **Reported Impact:**
+
+```math
+\mathrm{HRVDiff\%} = \mathrm{round}\left(\frac{\overline{\mathrm{HRV}}_{\text{after high-stress}} - \overline{\mathrm{HRV}}_{\text{after calm}}}{\overline{\mathrm{HRV}}_{\text{after calm}}} \times 100\right)
+```
 
 ---
 
@@ -466,3 +562,5 @@ Emitted `reasonCodes` (only when `status` is `watch` or `alert`):
 12. **Ohayon M, Wickwire EM, Hirshkowitz M, et al.** *National Sleep Foundation's sleep quality recommendations: first report.* Sleep Health. 2017;3(1):6–19.
 13. **Ohayon MM, Carskadon MA, Guilleminault C, Vitiello MV.** *Meta-analysis of quantitative sleep parameters from childhood to old age in healthy individuals.* Sleep. 2004;27(7):1255–1273.
 14. **Hall C, Figueroa A, Fernhall B, Kanaley JA.** *Energy expenditure of walking and running: comparison with prediction equations.* Med Sci Sports Exerc. 2004;36(12):2128–2134.
+15. **Eastman CI, Burgess HJ.** *How to travel the world without jet lag.* Sleep Med Clin. 2009;4(2):241–255.
+16. **Shaffer F, Ginsberg JP.** *An overview of heart rate variability metrics and norms.* Front Public Health. 2017;5:258.
