@@ -1,6 +1,6 @@
 # 系統架構與自架部署指南
 
-> [Switch to English Version](Architecture-and-Self-Hosting)
+> [English](Architecture-and-Self-Hosting) · **繁體中文** · [简体中文](Architecture-and-Self-Hosting-zh-CN)
 
 本頁說明 MiBand Pulse 的整體架構、Docker／Node.js 自架教學、iPhone Safari PWA 安裝、家庭多帳號管理、iOS 捷徑寫入 Apple Health HRV、環境變數列表，以及本機開發／編譯指令。
 

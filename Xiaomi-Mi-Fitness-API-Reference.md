@@ -1,6 +1,6 @@
 # Xiaomi Mi Fitness API & Authentication Protocol Reference
 
-> **Language:** **English** | [繁體中文](Xiaomi-Mi-Fitness-API-Reference-zh-TW)
+> **Language:** **English** · [繁體中文](Xiaomi-Mi-Fitness-API-Reference-zh-TW) · [简体中文](Xiaomi-Mi-Fitness-API-Reference-zh-CN)
 >
 > **Audience:** Developers and AI Coding Agents building new features, adding data streams, or debugging Xiaomi Passport authentication and Mi Fitness cloud sync.
 > **Verification Basis:** Compiled directly from `packages/core/src/miclient/`, automated protocol test suites, and read-only live schema probes against `sg.hlth.io.mi.com` (Xiaomi Smart Band 11).

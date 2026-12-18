@@ -1,6 +1,6 @@
 # 健康指標與演算法詳解
 
-> [Switch to English Version](Metrics-and-Algorithms)
+> [English](Metrics-and-Algorithms) · **繁體中文** · [简体中文](Metrics-and-Algorithms-zh-CN)
 
 MiBand Pulse 的每一項健康指標皆在 `@miband-pulse/core`（`packages/core/src/analytics/`）中以完全透明、可重現的公式計算。無論是自架 Docker／Node.js 伺服器、iOS／Android 原生 App 還是線上 Demo，全部共用同一套核心引擎，確保「今日（Today）」與「趨勢（7D / 30D / 60D）」數值 100% 一致。
 

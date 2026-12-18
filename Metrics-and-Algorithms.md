@@ -1,6 +1,6 @@
 # Metrics & Algorithms Reference
 
-> [切換至繁體中文版 (Traditional Chinese)](Metrics-and-Algorithms-zh-TW)
+> **English** · [繁體中文](Metrics-and-Algorithms-zh-TW) · [简体中文](Metrics-and-Algorithms-zh-CN)
 
 Every metric in MiBand Pulse is computed deterministically inside `@miband-pulse/core` (`packages/core/src/analytics/`). Both the self-hosted server and the standalone iOS/Android apps execute the exact same pure TypeScript functions so numbers stay 100% consistent across devices and between **Today** and **Trends (7D / 30D / 60D)**.
 

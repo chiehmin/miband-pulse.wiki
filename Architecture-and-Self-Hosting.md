@@ -1,6 +1,6 @@
 # System Architecture & Self-Hosting Guide
 
-> [切換至繁體中文版 (Traditional Chinese)](Architecture-and-Self-Hosting-zh-TW)
+> **English** · [繁體中文](Architecture-and-Self-Hosting-zh-TW) · [简体中文](Architecture-and-Self-Hosting-zh-CN)
 
 This guide covers MiBand Pulse's system architecture, Docker / Node.js self-hosting, iPhone Safari PWA installation, Family Multi-User accounts, iOS Shortcuts → Apple Health HRV integration, Environment Variables, and local development/build commands.
 

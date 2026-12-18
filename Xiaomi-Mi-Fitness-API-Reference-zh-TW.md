@@ -1,6 +1,6 @@
 # 小米運動健康（Mi Fitness）API 與登入協定完整參考手冊
 
-> **Language:** [English](Xiaomi-Mi-Fitness-API-Reference) | **繁體中文**
+> **Language:** [English](Xiaomi-Mi-Fitness-API-Reference) · **繁體中文** · [简体中文](Xiaomi-Mi-Fitness-API-Reference-zh-CN)
 >
 > **適用對象：** 未來負責開發新功能、擴充資料流或除錯登入／同步問題的開發者與 AI Coding Agent。
 > **資料驗證基礎：** 本文件整理自 `packages/core/src/miclient/` 實作、自動化測試向量，以及對真實小米雲端（`sg.hlth.io.mi.com` / Xiaomi Smart Band 11）執行唯讀 schema 探測後的實測結果。
